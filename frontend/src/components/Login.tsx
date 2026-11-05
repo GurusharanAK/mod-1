@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Shield, Eye, EyeOff, Lock, User as UserIcon, AlertCircle, Loader2 } from 'lucide-react';
 

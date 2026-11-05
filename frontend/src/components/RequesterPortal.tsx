@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../services/api';
 import type { TicketDetail, TicketSummary, TicketType } from '../types';
 import { TicketHistoryView } from './TicketHistoryView';
+import { TicketAttachmentsView } from './TicketAttachmentsView';
 import {
   AlertCircle,
   CheckCircle2,
@@ -161,30 +162,24 @@ export const RequesterPortal: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1500)' }}>
       {/* Tab Switcher */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', gap: 'var(--space-500)' }}>
           <button
+            type="button"
             onClick={() => setActiveTab('SUBMIT')}
-            className="btn"
-            style={{
-              background: activeTab === 'SUBMIT' ? 'var(--primary)' : 'var(--bg-card)',
-              color: '#fff',
-              border: '1px solid var(--border-card)'
-            }}
+            aria-pressed={activeTab === 'SUBMIT'}
+            className={`tab-btn is-outlined${activeTab === 'SUBMIT' ? ' is-active' : ''}`}
           >
             <Plus size={16} />
             Raise New Issue / Bug
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('MY_TICKETS')}
-            className="btn"
-            style={{
-              background: activeTab === 'MY_TICKETS' ? 'var(--primary)' : 'var(--bg-card)',
-              color: '#fff',
-              border: '1px solid var(--border-card)'
-            }}
+            aria-pressed={activeTab === 'MY_TICKETS'}
+            className={`tab-btn is-outlined${activeTab === 'MY_TICKETS' ? ' is-active' : ''}`}
           >
             <FileText size={16} />
             My Submissions &amp; Status
@@ -194,60 +189,41 @@ export const RequesterPortal: React.FC = () => {
 
       {/* View 1: Single-Screen Submission */}
       {activeTab === 'SUBMIT' && (
-        <div className="glass-card" style={{ padding: '2rem', maxWidth: 900, margin: '0 auto', width: '100%' }}>
-          <div style={{ marginBottom: '1.5rem' }}>
-            <h2 style={{ fontSize: '1.5rem', marginBottom: '0.25rem' }}>Submit a Support Request or Bug</h2>
-            <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
+        <div className="card" style={{ padding: 'var(--space-2000)', maxWidth: 900, margin: '0 auto', width: '100%' }}>
+          <div style={{ marginBottom: 'var(--space-1500)' }}>
+            <h2 style={{ fontSize: 'var(--fs-1500)', marginBottom: 'var(--space-250)' }}>Submit a Support Request or Bug</h2>
+            <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-875)' }}>
               Your ticket will be immediately acknowledged, analyzed by AI classification, and assigned to the relevant engineering team.
             </p>
           </div>
 
           {submissionSuccess && (
-            <div style={{
-              background: 'rgba(16, 185, 129, 0.15)',
-              border: '1px solid rgba(16, 185, 129, 0.4)',
-              color: '#34d399',
-              padding: '1rem',
-              borderRadius: 'var(--radius-md)',
-              marginBottom: '1.5rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.75rem'
-            }}>
+            <div className="notice notice-success" role="status">
               <CheckCircle2 size={20} />
               <span>{submissionSuccess}</span>
             </div>
           )}
 
           {errorMessage && (
-            <div style={{
-              background: 'rgba(239, 68, 68, 0.15)',
-              border: '1px solid rgba(239, 68, 68, 0.4)',
-              color: '#f87171',
-              padding: '1rem',
-              borderRadius: 'var(--radius-md)',
-              marginBottom: '1.5rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.75rem'
-            }}>
+            <div className="notice notice-error" role="alert">
               <AlertCircle size={20} />
               <span>{errorMessage}</span>
             </div>
           )}
 
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1250)' }}>
             {/* Type selector */}
             <div>
               <label>Submission Type</label>
-              <div style={{ display: 'flex', gap: '1rem' }}>
+              <div style={{ display: 'flex', gap: 'var(--space-1000)' }}>
                 {(['BUG', 'INCIDENT', 'REQUEST', 'OTHER'] as TicketType[]).map(type => (
                   <label key={type} style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '0.4rem',
+                    gap: 'var(--space-400)',
                     cursor: 'pointer',
-                    color: submissionType === type ? '#fff' : 'var(--text-secondary)'
+                    fontWeight: submissionType === type ? 600 : 400,
+                    color: submissionType === type ? 'var(--primary)' : 'var(--text-secondary)'
                   }}>
                     <input
                       type="radio"
@@ -304,9 +280,9 @@ export const RequesterPortal: React.FC = () => {
 
             {/* Description */}
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.375rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 'var(--space-375)' }}>
                 <label htmlFor="ticket-desc">Detailed Description &amp; Steps to Reproduce</label>
-                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{description.length} / 10,000</span>
+                <span style={{ fontSize: 'var(--fs-750)', color: 'var(--text-muted)' }}>{description.length} / 10,000</span>
               </div>
               <textarea
                 id="ticket-desc"
@@ -326,15 +302,16 @@ export const RequesterPortal: React.FC = () => {
               <div style={{
                 border: '2px dashed var(--border-subtle)',
                 borderRadius: 'var(--radius-md)',
-                padding: '1.5rem',
+                padding: 'var(--space-1500)',
                 textAlign: 'center',
-                background: 'rgba(0,0,0,0.15)',
+                background: 'var(--bg-primary)',
                 cursor: 'pointer',
                 position: 'relative'
               }}>
                 <input
                   type="file"
                   multiple
+                  aria-label="Attach screenshots"
                   accept="image/png,image/jpeg,image/gif,image/webp"
                   onChange={handleFileSelect}
                   style={{
@@ -347,18 +324,18 @@ export const RequesterPortal: React.FC = () => {
                     cursor: 'pointer'
                   }}
                 />
-                <UploadCloud size={32} color="#818cf8" style={{ margin: '0 auto 0.5rem auto' }} />
-                <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>
+                <UploadCloud size={32} color="var(--primary)" style={{ margin: '0 auto var(--space-500) auto' }} />
+                <div style={{ fontWeight: 600, fontSize: 'var(--fs-875)', color: 'var(--text-primary)' }}>
                   Click or drag images here to attach
                 </div>
-                <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '0.25rem' }}>
+                <div style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-750)', marginTop: 'var(--space-250)' }}>
                   Supported formats: PNG, JPG, GIF, WEBP
                 </div>
               </div>
 
               {/* Attachment Thumbnails */}
               {attachmentPreviews.length > 0 && (
-                <div style={{ display: 'flex', gap: '1rem', marginTop: '1rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 'var(--space-1000)', marginTop: 'var(--space-1000)', flexWrap: 'wrap' }}>
                   {attachmentPreviews.map((preview, i) => (
                     <div key={i} style={{
                       position: 'relative',
@@ -366,7 +343,7 @@ export const RequesterPortal: React.FC = () => {
                       height: 80,
                       borderRadius: 'var(--radius-sm)',
                       overflow: 'hidden',
-                      border: '1px solid var(--border-card)'
+                      border: '1px solid var(--border-subtle)'
                     }}>
                       <img src={preview} alt="Attachment preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                       <button
@@ -376,10 +353,10 @@ export const RequesterPortal: React.FC = () => {
                           position: 'absolute',
                           top: 2,
                           right: 2,
-                          background: 'rgba(0,0,0,0.7)',
-                          color: '#fff',
+                          background: 'var(--overlay-strong)',
+                          color: 'var(--text-on-dark)',
                           border: 'none',
-                          borderRadius: '50%',
+                          borderRadius: 'var(--radius-full)',
                           width: 20,
                           height: 20,
                           cursor: 'pointer',
@@ -397,12 +374,12 @@ export const RequesterPortal: React.FC = () => {
             </div>
 
             {/* Submit Button */}
-            <div style={{ marginTop: '0.5rem' }}>
+            <div style={{ marginTop: 'var(--space-500)' }}>
               <button
                 type="submit"
                 disabled={isLoading}
                 className="btn btn-primary"
-                style={{ width: '100%', padding: '0.875rem' }}
+                style={{ width: '100%', padding: 'var(--space-875)' }}
               >
                 {isLoading ? (
                   <>
@@ -423,14 +400,15 @@ export const RequesterPortal: React.FC = () => {
 
       {/* View 2: My Tickets List */}
       {activeTab === 'MY_TICKETS' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
           {/* Search bar */}
-          <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 'var(--space-1000)', alignItems: 'center' }}>
             <div style={{ position: 'relative', flex: 1 }}>
               <Search size={18} style={{ position: 'absolute', left: 12, top: 11, color: 'var(--text-muted)' }} />
               <input
                 className="input"
-                style={{ paddingLeft: '2.5rem' }}
+                style={{ paddingLeft: 'var(--space-2500)' }}
+                aria-label="Search by ticket ID, summary, or keyword"
                 placeholder="Search by ticket ID, summary, or keyword..."
                 value={searchKeyword}
                 onChange={e => setSearchKeyword(e.target.value)}
@@ -443,29 +421,21 @@ export const RequesterPortal: React.FC = () => {
           </div>
 
           {/* Tickets Cards */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-750)' }}>
             {tickets.length === 0 ? (
-              <div className="glass-card" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+              <div className="glass-card" style={{ padding: 'var(--space-3000)', textAlign: 'center', color: 'var(--text-muted)' }}>
                 No support tickets found matching your query.
               </div>
             ) : (
               tickets.map(t => (
-                <div
+                <button
+                  type="button"
                   key={t.id}
                   onClick={() => openTicketDetail(t.id)}
-                  className="glass-card"
-                  style={{
-                    padding: '1.25rem 1.5rem',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: '1rem'
-                  }}
+                  className="list-item list-item-row"
                 >
                   <div style={{ flex: 1, minWidth: 280 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)', marginBottom: 'var(--space-250)' }}>
                       <span style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--text-accent)' }}>
                         {t.ticketNumber}
                       </span>
@@ -475,18 +445,18 @@ export const RequesterPortal: React.FC = () => {
                       )}
                       {t.slaAtRisk && <span className="badge badge-risk">SLA at Risk</span>}
                     </div>
-                    <div style={{ fontWeight: 600, fontSize: '1rem', color: '#fff' }}>{t.title}</div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
-                      Assigned: {t.assignedTeam || 'Triage Queue'} {t.assignedUserName && `• ${t.assignedUserName}`}
+                    <div style={{ fontWeight: 600, fontSize: 'var(--fs-1000)', color: 'var(--text-primary)' }}>{t.title}</div>
+                    <div style={{ fontSize: 'var(--fs-750)', color: 'var(--text-secondary)', marginTop: 'var(--space-250)' }}>
+                      Assigned: {t.assignedTeam || 'Triage Queue'} {t.assignedUserName && `â€¢ ${t.assignedUserName}`}
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textAlign: 'right' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1000)' }}>
+                    <div style={{ fontSize: 'var(--fs-750)', color: 'var(--text-muted)', textAlign: 'right' }}>
                       {new Date(t.createdAt).toLocaleDateString()} {new Date(t.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </div>
                   </div>
-                </div>
+                </button>
               ))
             )}
           </div>
@@ -495,26 +465,13 @@ export const RequesterPortal: React.FC = () => {
 
       {/* Ticket Details Modal / Drawer */}
       {selectedTicket && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          width: '100%',
-          height: '100%',
-          background: 'rgba(0,0,0,0.7)',
-          backdropFilter: 'blur(8px)',
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          zIndex: 100,
-          padding: '1rem'
-        }}>
-          <div className="glass-card" style={{
+        <div className="modal-overlay">
+          <div className="card" style={{
             maxWidth: 750,
             width: '100%',
             maxHeight: '90vh',
             overflowY: 'auto',
-            padding: '2rem',
+            padding: 'var(--space-2000)',
             position: 'relative'
           }}>
             <button
@@ -532,8 +489,8 @@ export const RequesterPortal: React.FC = () => {
               <X size={20} />
             </button>
 
-            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
-              <span style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: '1.125rem', color: 'var(--text-accent)' }}>
+            <div style={{ display: 'flex', gap: 'var(--space-500)', marginBottom: 'var(--space-500)', alignItems: 'center' }}>
+              <span style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 'var(--fs-1125)', color: 'var(--text-accent)' }}>
                 {selectedTicket.ticketNumber}
               </span>
               <span className="badge badge-status">{selectedTicket.status}</span>
@@ -542,40 +499,47 @@ export const RequesterPortal: React.FC = () => {
               )}
             </div>
 
-            <h3 style={{ fontSize: '1.25rem', marginBottom: '1rem' }}>{selectedTicket.title}</h3>
+            <h3 style={{ fontSize: 'var(--fs-1250)', marginBottom: 'var(--space-1000)', color: 'var(--text-primary)' }}>{selectedTicket.title}</h3>
 
             <div style={{
-              background: 'rgba(0,0,0,0.25)',
-              padding: '1rem',
+              background: 'var(--bg-primary)',
+              padding: 'var(--space-1000)',
               borderRadius: 'var(--radius-md)',
-              fontSize: '0.875rem',
+              fontSize: 'var(--fs-875)',
               whiteSpace: 'pre-wrap',
-              marginBottom: '1.5rem',
-              border: '1px solid var(--border-subtle)'
+              marginBottom: 'var(--space-1500)',
+              border: '1px solid var(--border-subtle)',
+              color: 'var(--text-primary)'
             }}>
               {selectedTicket.description}
             </div>
 
+            {/* Attached Visual Evidence (F-5A1-02) */}
+            <TicketAttachmentsView
+              attachments={selectedTicket.attachments}
+              ticketNumber={selectedTicket.ticketNumber}
+            />
+
             {/* Conversation Comments Thread */}
-            <div style={{ marginBottom: '1.5rem' }}>
-              <h4 style={{ fontSize: '0.95rem', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <div style={{ marginBottom: 'var(--space-1500)' }}>
+              <h4 style={{ fontSize: 'var(--fs-950)', marginBottom: 'var(--space-750)', display: 'flex', alignItems: 'center', gap: 'var(--space-400)', color: 'var(--text-primary)' }}>
                 <MessageSquare size={16} />
                 Activity &amp; Clarification Replies
               </h4>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginBottom: '1rem' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)', marginBottom: 'var(--space-1000)' }}>
                 {selectedTicket.comments && selectedTicket.comments.length > 0 ? (
                   selectedTicket.comments.map(c => (
                     <div key={c.id} style={{
-                      background: 'rgba(255,255,255,0.03)',
-                      padding: '0.75rem 1rem',
+                      background: 'var(--bg-primary)',
+                      padding: 'var(--space-750) var(--space-1000)',
                       borderRadius: 'var(--radius-md)',
                       border: '1px solid var(--border-subtle)',
-                      fontSize: '0.8125rem'
+                      fontSize: 'var(--fs-812)'
                     }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
-                        <span style={{ fontWeight: 600 }}>{c.authorName} ({c.authorRole})</span>
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 'var(--space-250)' }}>
+                        <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{c.authorName} ({c.authorRole})</span>
+                        <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-700)' }}>
                           {new Date(c.createdAt).toLocaleTimeString()}
                         </span>
                       </div>
@@ -583,14 +547,15 @@ export const RequesterPortal: React.FC = () => {
                     </div>
                   ))
                 ) : (
-                  <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>No public replies yet.</div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-812)' }}>No public replies yet.</div>
                 )}
               </div>
 
               {/* Add Comment Input */}
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', gap: 'var(--space-500)' }}>
                 <input
                   className="input"
+                  aria-label="Clarification or response to engineer"
                   placeholder="Provide clarification or response to engineer..."
                   value={commentText}
                   onChange={e => setCommentText(e.target.value)}
@@ -603,7 +568,7 @@ export const RequesterPortal: React.FC = () => {
             </div>
 
             {/* Lifecycle Transition History (F-12) */}
-            <div style={{ marginTop: '1.5rem' }}>
+            <div style={{ marginTop: 'var(--space-1500)' }}>
               <TicketHistoryView ticketId={selectedTicket.id} />
             </div>
           </div>
@@ -612,3 +577,8 @@ export const RequesterPortal: React.FC = () => {
     </div>
   );
 };
+
+
+
+
+

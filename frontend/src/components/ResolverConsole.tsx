@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import type { TicketSummary, TicketDetail, TicketStatus } from '../types';
 import { api } from '../services/api';
 import { TicketHistoryView } from './TicketHistoryView';
+import { TicketAttachmentsView } from './TicketAttachmentsView';
 import {
   Wrench,
   AlertOctagon,
@@ -197,20 +198,10 @@ export const ResolverConsole: React.FC = () => {
   };
 
   return (
-    <div style={{ maxWidth: 1400, margin: '2rem auto', padding: '0 1.5rem' }}>
+    <div style={{ maxWidth: 1400, margin: 'var(--space-2000) auto', padding: '0 var(--space-1500)' }}>
       {/* Notifications */}
       {notification && (
-        <div style={{
-          padding: '1rem 1.5rem',
-          borderRadius: 'var(--radius-md)',
-          marginBottom: '1.5rem',
-          background: notification.type === 'success' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(244, 63, 94, 0.15)',
-          border: `1px solid ${notification.type === 'success' ? 'rgba(16, 185, 129, 0.4)' : 'rgba(244, 63, 94, 0.4)'}`,
-          color: notification.type === 'success' ? '#34d399' : '#fb7185',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between'
-        }}>
+        <div className={`notice notice-${notification.type === 'success' ? 'success' : 'error'}`} role="status">
           <span>{notification.message}</span>
           <button onClick={() => setNotification(null)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>
             <X size={18} />
@@ -219,18 +210,19 @@ export const ResolverConsole: React.FC = () => {
       )}
 
       {/* Header bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-1500)' }}>
         <div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <h1 style={{ fontSize: 'var(--fs-1750)', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-750)' }}>
             <Wrench color="var(--primary)" size={26} />
-            Resolver Workstation • Engineering Execution
+            Resolver Workstation â€¢ Engineering Execution
           </h1>
-          <p style={{ color: 'var(--text-secondary)', margin: '0.25rem 0 0 0', fontSize: '0.875rem' }}>
+          <p style={{ color: 'var(--text-secondary)', margin: 'var(--space-250) 0 0 0', fontSize: 'var(--fs-875)' }}>
             Manage assigned incidents, track SLA countdowns, pause/resume timelines, and link bugs to Jira &amp; Azure DevOps.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', gap: 'var(--space-750)' }}>
           <select
+            aria-label="Filter tickets by status"
             className="input"
             style={{ width: 'auto' }}
             value={statusFilter}
@@ -247,7 +239,7 @@ export const ResolverConsole: React.FC = () => {
             onClick={loadTickets}
             disabled={loading}
             className="btn btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+            style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}
           >
             <RefreshCw size={16} className={loading ? 'spin' : ''} />
             Refresh
@@ -256,56 +248,51 @@ export const ResolverConsole: React.FC = () => {
       </div>
 
       {/* Main split grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: '380px 1fr', gap: '1.5rem' }}>
+      <div className="split-grid">
         {/* Left Column: Assigned Tickets List */}
-        <div className="card" style={{ padding: '1.25rem', height: 'calc(100vh - 220px)', overflowY: 'auto' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--border-subtle)' }}>
-            <span style={{ fontWeight: 600, fontSize: '0.875rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
+        <div className="card scroll-pane" style={{ padding: 'var(--space-1250)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-1000)', paddingBottom: 'var(--space-750)', borderBottom: '1px solid var(--border-subtle)' }}>
+            <span style={{ fontWeight: 600, fontSize: 'var(--fs-875)', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
               Assigned Tickets
             </span>
             <span className="badge badge-info">{tickets.length}</span>
           </div>
 
           {loading && tickets.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--text-muted)' }}>
-              <RefreshCw size={24} className="spin" style={{ marginBottom: '0.75rem' }} />
+            <div style={{ textAlign: 'center', padding: 'var(--space-3000) var(--space-1000)', color: 'var(--text-muted)' }}>
+              <RefreshCw size={24} className="spin" style={{ marginBottom: 'var(--space-750)' }} />
               <div>Loading tickets...</div>
             </div>
           ) : tickets.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--text-muted)' }}>
-              <CheckCircle2 size={36} color="var(--success)" style={{ marginBottom: '0.75rem', opacity: 0.8 }} />
+            <div style={{ textAlign: 'center', padding: 'var(--space-3000) var(--space-1000)', color: 'var(--text-muted)' }}>
+              <CheckCircle2 size={36} color="var(--success)" style={{ marginBottom: 'var(--space-750)', opacity: 0.8 }} />
               <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>No Tickets Assigned</div>
-              <p style={{ fontSize: '0.8125rem' }}>There are currently no tickets matching this filter.</p>
+              <p style={{ fontSize: 'var(--fs-812)' }}>There are currently no tickets matching this filter.</p>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-750)' }}>
               {tickets.map(ticket => {
                 const isSelected = selectedTicket?.id === ticket.id;
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={ticket.id}
                     onClick={() => selectTicket(ticket)}
-                    style={{
-                      padding: '1rem',
-                      borderRadius: 'var(--radius-md)',
-                      background: isSelected ? 'rgba(99, 102, 241, 0.12)' : 'var(--bg-glass)',
-                      border: `1px solid ${isSelected ? 'var(--primary)' : 'var(--border-subtle)'}`,
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease'
-                    }}
+                    aria-pressed={isSelected}
+                    className={`list-item${isSelected ? " is-selected" : ""}`}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.35rem' }}>
-                      <span style={{ fontWeight: 700, fontSize: '0.85rem', color: 'var(--primary)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--space-350)' }}>
+                      <span style={{ fontWeight: 700, fontSize: 'var(--fs-850)', color: 'var(--primary)' }}>
                         {ticket.ticketNumber}
                       </span>
-                      <div style={{ display: 'flex', gap: '0.35rem' }}>
+                      <div style={{ display: 'flex', gap: 'var(--space-350)' }}>
                         {ticket.slaBreached && (
-                          <span className="badge badge-danger" style={{ display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
+                          <span className="badge badge-danger" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-200)' }}>
                             <AlertOctagon size={11} /> BREACHED
                           </span>
                         )}
                         {!ticket.slaBreached && ticket.slaAtRisk && (
-                          <span className="badge badge-warning" style={{ display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
+                          <span className="badge badge-warning" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-200)' }}>
                             <AlertTriangle size={11} /> AT RISK
                           </span>
                         )}
@@ -314,14 +301,14 @@ export const ResolverConsole: React.FC = () => {
                         </span>
                       </div>
                     </div>
-                    <div style={{ fontWeight: 600, fontSize: '0.9rem', marginBottom: '0.4rem', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <div style={{ fontWeight: 600, fontSize: 'var(--fs-900)', marginBottom: 'var(--space-400)', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {ticket.title}
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 'var(--fs-750)', color: 'var(--text-muted)' }}>
                       <span className="badge badge-secondary">{ticket.status}</span>
                       <span>{ticket.requesterName}</span>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -330,32 +317,32 @@ export const ResolverConsole: React.FC = () => {
 
         {/* Right Column: Ticket Workspace */}
         {selectedTicket && ticketDetail ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', height: 'calc(100vh - 220px)', overflowY: 'auto' }}>
+          <div className="scroll-pane" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1250)' }}>
             {/* Top Workspace Bar & Workflow Actions */}
-            <div className="card" style={{ padding: '1.5rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.25rem' }}>
+            <div className="card" style={{ padding: 'var(--space-1500)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--space-1250)' }}>
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.35rem' }}>
-                    <span style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--primary)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-750)', marginBottom: 'var(--space-350)' }}>
+                    <span style={{ fontSize: 'var(--fs-1350)', fontWeight: 800, color: 'var(--primary)' }}>
                       {ticketDetail.ticketNumber}
                     </span>
                     <span className="badge badge-info">{ticketDetail.submissionType}</span>
                     <span className={`badge badge-${ticketDetail.priority?.toLowerCase() || 'p3'}`}>{ticketDetail.priority}</span>
                     <span className="badge badge-secondary">{ticketDetail.status}</span>
                   </div>
-                  <h2 style={{ fontSize: '1.3rem', fontWeight: 700, margin: '0 0 0.5rem 0' }}>
+                  <h2 style={{ fontSize: 'var(--fs-1300)', fontWeight: 700, margin: '0 0 var(--space-500) 0' }}>
                     {ticketDetail.title}
                   </h2>
                 </div>
 
                 {/* State Transition Action Bar */}
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
                   {(ticketDetail.status === 'ASSIGNED' || ticketDetail.status === 'TRIAGED') && (
                     <button
                       onClick={() => handleTransition('IN_PROGRESS', 'Resolver accepted and initiated investigation')}
                       disabled={actionLoading}
                       className="btn btn-primary"
-                      style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+                      style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-400)' }}
                     >
                       <Play size={15} /> Start Investigation
                     </button>
@@ -367,15 +354,15 @@ export const ResolverConsole: React.FC = () => {
                         onClick={() => handleTransition('PENDING_REQUESTER', 'Awaiting requester logs and verification')}
                         disabled={actionLoading}
                         className="btn btn-secondary"
-                        style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+                        style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-400)' }}
                       >
-                        <Pause size={15} color="#f59e0b" /> Wait for Requester (Pause SLA)
+                        <Pause size={15} color="var(--warning-strong)" /> Wait for Requester (Pause SLA)
                       </button>
                       <button
                         onClick={() => setIsResolveModalOpen(true)}
                         disabled={actionLoading}
                         className="btn btn-primary"
-                        style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+                        style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-400)' }}
                       >
                         <CheckCircle2 size={15} /> Resolve Ticket
                       </button>
@@ -387,7 +374,7 @@ export const ResolverConsole: React.FC = () => {
                       onClick={() => handleTransition('IN_PROGRESS', 'Requester replied; resuming investigation')}
                       disabled={actionLoading}
                       className="btn btn-primary"
-                      style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+                      style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-400)' }}
                     >
                       <Play size={15} /> Resume Work (Unpause SLA)
                     </button>
@@ -398,24 +385,24 @@ export const ResolverConsole: React.FC = () => {
               {/* SLA & Deadlines Banner */}
               <div style={{
                 background: ticketDetail.slaBreached 
-                  ? 'rgba(244, 63, 94, 0.15)' 
+                  ? 'var(--p1-bg)' 
                   : ticketDetail.slaAtRisk 
-                    ? 'rgba(245, 158, 11, 0.15)' 
-                    : 'rgba(0, 0, 0, 0.25)',
+                    ? 'var(--p2-bg)' 
+                    : 'var(--bg-primary)',
                 border: `1px solid ${
                   ticketDetail.slaBreached 
-                    ? 'rgba(244, 63, 94, 0.4)' 
+                    ? 'var(--p1-border)' 
                     : ticketDetail.slaAtRisk 
-                      ? 'rgba(245, 158, 11, 0.4)' 
+                      ? 'var(--p2-border)' 
                       : 'var(--border-subtle)'
                 }`,
-                padding: '1rem',
+                padding: 'var(--space-1000)',
                 borderRadius: 'var(--radius-md)',
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                gap: '1rem',
-                fontSize: '0.8125rem',
-                marginBottom: '1rem'
+                gap: 'var(--space-1000)',
+                fontSize: 'var(--fs-812)',
+                marginBottom: 'var(--space-1000)'
               }}>
                 <div>
                   <div style={{ color: 'var(--text-muted)' }}>Response Deadline</div>
@@ -437,109 +424,117 @@ export const ResolverConsole: React.FC = () => {
                 </div>
                 <div>
                   <div style={{ color: 'var(--text-muted)' }}>SLA Health</div>
-                  <div style={{ fontWeight: 700, color: ticketDetail.slaBreached ? '#fb7185' : ticketDetail.slaAtRisk ? '#fcd34d' : '#34d399' }}>
+                  <div style={{ fontWeight: 700, color: ticketDetail.slaBreached ? 'var(--p1-text)' : ticketDetail.slaAtRisk ? 'var(--p2-text)' : 'var(--primary)' }}>
                     {ticketDetail.slaBreached ? 'BREACHED' : ticketDetail.slaAtRisk ? 'AT RISK' : 'ON TRACK'}
                   </div>
                 </div>
               </div>
 
               {/* Description */}
-              <div style={{ background: 'rgba(0,0,0,0.2)', padding: '1rem', borderRadius: 'var(--radius-md)', marginBottom: '1rem' }}>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '0.35rem' }}>Description</div>
-                <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: 1.6 }}>{ticketDetail.description}</div>
+              <div style={{ background: 'var(--bg-primary)', border: '1px solid var(--border-subtle)', padding: 'var(--space-1000)', borderRadius: 'var(--radius-md)', marginBottom: 'var(--space-1000)' }}>
+                <div style={{ fontSize: 'var(--fs-750)', color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 'var(--space-350)' }}>Description</div>
+                <div style={{ color: 'var(--text-primary)', fontSize: 'var(--fs-900)', lineHeight: 1.6 }}>{ticketDetail.description}</div>
               </div>
 
               {/* Requester & Metadata */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem', fontSize: '0.8125rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--space-750)', fontSize: 'var(--fs-812)' }}>
                 <div><span style={{ color: 'var(--text-muted)' }}>Requester: </span><b>{ticketDetail.requesterName}</b> ({ticketDetail.requesterEmpId})</div>
                 <div><span style={{ color: 'var(--text-muted)' }}>Email: </span><b>{ticketDetail.requesterEmail}</b></div>
                 <div><span style={{ color: 'var(--text-muted)' }}>Location: </span><b>{ticketDetail.requesterLocation}</b></div>
                 <div><span style={{ color: 'var(--text-muted)' }}>Team: </span><b>{ticketDetail.assignedTeam || 'Unassigned'}</b></div>
               </div>
+
+              {/* Attached Visual Evidence (F-5A1-02) */}
+              <div style={{ marginTop: 'var(--space-1250)' }}>
+                <TicketAttachmentsView
+                  attachments={ticketDetail.attachments}
+                  ticketNumber={ticketDetail.ticketNumber}
+                />
+              </div>
             </div>
 
             {/* Resolution Information if Resolved */}
             {ticketDetail.status === 'RESOLVED' && (
-              <div className="card" style={{ padding: '1.25rem', background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem', color: '#34d399', fontWeight: 700 }}>
+              <div className="card" style={{ padding: 'var(--space-1250)', background: 'var(--bg-accent)', border: '1px solid var(--success-border)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)', marginBottom: 'var(--space-500)', color: 'var(--primary)', fontWeight: 700 }}>
                   <CheckCircle2 size={18} /> Ticket Resolved
                 </div>
-                <div style={{ fontSize: '0.875rem', marginBottom: '0.5rem' }}>
+                <div style={{ fontSize: 'var(--fs-875)', marginBottom: 'var(--space-500)', color: 'var(--text-primary)' }}>
                   <b>Summary:</b> {ticketDetail.resolutionSummary || 'Resolved by engineering'}
                 </div>
-                <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
-                  <b>Root Cause:</b> {ticketDetail.rootCauseCategory || 'CODE_DEFECT'} • <b>Resolved At:</b> {ticketDetail.resolvedAt ? new Date(ticketDetail.resolvedAt).toLocaleString() : 'Just now'}
+                <div style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)' }}>
+                  <b>Root Cause:</b> {ticketDetail.rootCauseCategory || 'CODE_DEFECT'} â€¢ <b>Resolved At:</b> {ticketDetail.resolvedAt ? new Date(ticketDetail.resolvedAt).toLocaleString() : 'Just now'}
                 </div>
               </div>
             )}
 
             {/* External Bug Trackers Integration */}
-            <div className="card" style={{ padding: '1.25rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <div className="card" style={{ padding: 'var(--space-1250)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-1000)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
                   <GitBranch size={18} color="var(--primary)" />
-                  <span style={{ fontWeight: 700, fontSize: '0.95rem' }}>External Bug Trackers (1-Click Sync)</span>
+                  <span style={{ fontWeight: 700, fontSize: 'var(--fs-950)' }}>External Bug Trackers (1-Click Sync)</span>
                 </div>
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', gap: 'var(--space-500)' }}>
                   <button
                     onClick={() => setIsJiraModalOpen(true)}
                     className="btn btn-secondary"
-                    style={{ fontSize: '0.8125rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                    style={{ fontSize: 'var(--fs-812)', display: 'flex', alignItems: 'center', gap: 'var(--space-350)' }}
                   >
                     <ExternalLink size={13} /> Link Jira Bug
                   </button>
                   <button
                     onClick={() => setIsAdoModalOpen(true)}
                     className="btn btn-secondary"
-                    style={{ fontSize: '0.8125rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                    style={{ fontSize: 'var(--fs-812)', display: 'flex', alignItems: 'center', gap: 'var(--space-350)' }}
                   >
                     <ExternalLink size={13} /> Link Azure DevOps
                   </button>
                 </div>
               </div>
-              <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', margin: 0 }}>
+              <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', margin: 0 }}>
                 Directly spin up corresponding defect tracking items in enterprise project management backends with automatic bi-directional webhook status synchronisation.
               </p>
             </div>
 
             {/* Comments & Activity Log */}
-            <div className="card" style={{ padding: '1.5rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
+            <div className="card" style={{ padding: 'var(--space-1500)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)', marginBottom: 'var(--space-1000)' }}>
                 <MessageSquare size={18} color="var(--primary)" />
-                <span style={{ fontWeight: 700, fontSize: '0.95rem' }}>Communication &amp; Engineering Activity</span>
+                <span style={{ fontWeight: 700, fontSize: 'var(--fs-950)' }}>Communication &amp; Engineering Activity</span>
               </div>
 
               {/* Existing comments */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.5rem', maxHeight: 250, overflowY: 'auto' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-750)', marginBottom: 'var(--space-1500)', maxHeight: 250, overflowY: 'auto' }}>
                 {ticketDetail.comments && ticketDetail.comments.length > 0 ? (
                   ticketDetail.comments.map(c => (
                     <div
                       key={c.id}
                       style={{
-                        padding: '0.75rem 1rem',
+                        padding: 'var(--space-750) var(--space-1000)',
                         borderRadius: 'var(--radius-md)',
-                        background: c.isInternal ? 'rgba(245, 158, 11, 0.08)' : 'rgba(255,255,255,0.03)',
-                        border: `1px solid ${c.isInternal ? 'rgba(245, 158, 11, 0.3)' : 'var(--border-subtle)'}`
+                        background: c.isInternal ? 'var(--warning-bg)' : 'var(--bg-primary)',
+                        border: `1px solid ${c.isInternal ? 'var(--warning-border)' : 'var(--border-subtle)'}`
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8125rem', fontWeight: 600 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-250)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-400)', fontSize: 'var(--fs-812)', fontWeight: 600 }}>
                           <span>{c.authorName}</span>
                           {c.isInternal && (
-                            <span style={{ fontSize: '0.7rem', color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
+                            <span style={{ fontSize: 'var(--fs-700)', color: 'var(--warning-strong)', display: 'flex', alignItems: 'center', gap: 'var(--space-200)' }}>
                               <Lock size={10} /> Internal Note
                             </span>
                           )}
                         </div>
-                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        <span style={{ fontSize: 'var(--fs-750)', color: 'var(--text-muted)' }}>
                           {new Date(c.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </span>
                       </div>
-                      <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{c.commentText}</div>
+                      <div style={{ fontSize: 'var(--fs-850)', color: 'var(--text-secondary)' }}>{c.commentText}</div>
                     </div>
                   ))
                 ) : (
-                  <div style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', textAlign: 'center', padding: '1rem' }}>
+                  <div style={{ fontSize: 'var(--fs-812)', color: 'var(--text-muted)', textAlign: 'center', padding: 'var(--space-1000)' }}>
                     No comments or notes posted yet.
                   </div>
                 )}
@@ -547,17 +542,18 @@ export const ResolverConsole: React.FC = () => {
 
               {/* Add comment box */}
               <form onSubmit={handleAddComment}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)' }}>
                   <textarea
                     className="input"
                     rows={2}
+                    aria-label="Message to requester or engineering team"
                     placeholder="Write a message to requester or engineering team..."
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
                     required
                   />
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8125rem', cursor: 'pointer', color: 'var(--text-secondary)' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-400)', fontSize: 'var(--fs-812)', cursor: 'pointer', color: 'var(--text-secondary)' }}>
                       <input
                         type="checkbox"
                         checked={isInternalComment}
@@ -569,7 +565,7 @@ export const ResolverConsole: React.FC = () => {
                       type="submit"
                       disabled={actionLoading}
                       className="btn btn-secondary"
-                      style={{ fontSize: '0.8125rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                      style={{ fontSize: 'var(--fs-812)', display: 'flex', alignItems: 'center', gap: 'var(--space-350)' }}
                     >
                       <Send size={13} /> Send Note
                     </button>
@@ -579,48 +575,35 @@ export const ResolverConsole: React.FC = () => {
             </div>
 
             {/* Lifecycle Transition History (F-12) */}
-            <div style={{ marginTop: '0.25rem' }}>
+            <div style={{ marginTop: 'var(--space-250)' }}>
               <TicketHistoryView ticketId={ticketDetail.id} />
             </div>
           </div>
         ) : (
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: 'calc(100vh - 220px)', color: 'var(--text-muted)' }}>
-            <FileText size={48} style={{ opacity: 0.3, marginBottom: '1rem' }} />
-            <div style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)' }}>Select an Assigned Ticket</div>
-            <p style={{ fontSize: '0.875rem' }}>Click any ticket on the left to start work, pause SLA, or record a resolution.</p>
+          <div className="card fill-pane" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
+            <FileText size={48} style={{ opacity: 0.3, marginBottom: 'var(--space-1000)' }} />
+            <div style={{ fontSize: 'var(--fs-1100)', fontWeight: 600, color: 'var(--text-primary)' }}>Select an Assigned Ticket</div>
+            <p style={{ fontSize: 'var(--fs-875)' }}>Click any ticket on the left to start work, pause SLA, or record a resolution.</p>
           </div>
         )}
       </div>
 
       {/* Resolution Modal */}
       {isResolveModalOpen && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: 'rgba(0,0,0,0.7)',
-          backdropFilter: 'blur(8px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 100,
-          padding: '1rem'
-        }}>
-          <div className="card" style={{ width: '100%', maxWidth: 520, padding: '1.75rem' }}>
-            <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0 0 0.5rem 0', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+        <div className="modal-overlay">
+          <div className="card" style={{ width: '100%', maxWidth: 520, padding: 'var(--space-1750)' }}>
+            <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-500) 0', display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
               <CheckCircle2 size={20} color="var(--success)" />
               Resolve Ticket {selectedTicket?.ticketNumber}
             </h2>
-            <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginBottom: '1.25rem' }}>
+            <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', marginBottom: 'var(--space-1250)' }}>
               Finalize resolution details and classify the root cause for reporting and analytics.
             </p>
 
-            <form onSubmit={handleResolveSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <form onSubmit={handleResolveSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
               <div>
-                <label className="form-label">Root Cause Category *</label>
-                <select
+                <label htmlFor="resolverconsole-field-1" className="form-label">Root Cause Category *</label>
+                <select id="resolverconsole-field-1"
                   className="input"
                   value={rootCauseCategory}
                   onChange={(e) => setRootCauseCategory(e.target.value)}
@@ -637,8 +620,8 @@ export const ResolverConsole: React.FC = () => {
               </div>
 
               <div>
-                <label className="form-label">Resolution Summary *</label>
-                <textarea
+                <label htmlFor="resolverconsole-field-2" className="form-label">Resolution Summary *</label>
+                <textarea id="resolverconsole-field-2"
                   className="input"
                   rows={4}
                   placeholder="Describe how the problem was remediated, patches deployed, or workarounds applied..."
@@ -648,7 +631,7 @@ export const ResolverConsole: React.FC = () => {
                 />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)' }}>
                 <button
                   type="button"
                   onClick={() => setIsResolveModalOpen(false)}
@@ -671,34 +654,21 @@ export const ResolverConsole: React.FC = () => {
 
       {/* Jira Modal */}
       {isJiraModalOpen && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: 'rgba(0,0,0,0.7)',
-          backdropFilter: 'blur(8px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 100,
-          padding: '1rem'
-        }}>
-          <div className="card" style={{ width: '100%', maxWidth: 480, padding: '1.75rem' }}>
-            <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0 0 0.5rem 0', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+        <div className="modal-overlay">
+          <div className="card" style={{ width: '100%', maxWidth: 480, padding: 'var(--space-1750)' }}>
+            <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-500) 0', display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
               <ExternalLink size={20} color="var(--primary)" />
               Create Jira Defect
             </h2>
-            <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginBottom: '1.25rem' }}>
+            <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', marginBottom: 'var(--space-1250)' }}>
               Push issue details into corporate Jira repository.
             </p>
 
-            <form onSubmit={handleCreateJira} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+            <form onSubmit={handleCreateJira} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
+              <div className="two-col" style={{ gap: 'var(--space-1000)' }}>
                 <div>
-                  <label className="form-label">Project Key *</label>
-                  <input
+                  <label htmlFor="resolverconsole-field-3" className="form-label">Project Key *</label>
+                  <input id="resolverconsole-field-3"
                     type="text"
                     className="input"
                     value={jiraProjectKey}
@@ -707,8 +677,8 @@ export const ResolverConsole: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="form-label">Issue Type *</label>
-                  <select
+                  <label htmlFor="resolverconsole-field-4" className="form-label">Issue Type *</label>
+                  <select id="resolverconsole-field-4"
                     className="input"
                     value={jiraIssueType}
                     onChange={(e) => setJiraIssueType(e.target.value)}
@@ -721,8 +691,8 @@ export const ResolverConsole: React.FC = () => {
               </div>
 
               <div>
-                <label className="form-label">Summary *</label>
-                <input
+                <label htmlFor="resolverconsole-field-5" className="form-label">Summary *</label>
+                <input id="resolverconsole-field-5"
                   type="text"
                   className="input"
                   value={jiraSummary}
@@ -731,7 +701,7 @@ export const ResolverConsole: React.FC = () => {
                 />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)' }}>
                 <button
                   type="button"
                   onClick={() => setIsJiraModalOpen(false)}
@@ -754,34 +724,21 @@ export const ResolverConsole: React.FC = () => {
 
       {/* Azure DevOps Modal */}
       {isAdoModalOpen && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: 'rgba(0,0,0,0.7)',
-          backdropFilter: 'blur(8px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 100,
-          padding: '1rem'
-        }}>
-          <div className="card" style={{ width: '100%', maxWidth: 480, padding: '1.75rem' }}>
-            <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0 0 0.5rem 0', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+        <div className="modal-overlay">
+          <div className="card" style={{ width: '100%', maxWidth: 480, padding: 'var(--space-1750)' }}>
+            <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-500) 0', display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
               <ExternalLink size={20} color="var(--primary)" />
               Create Azure DevOps Work Item
             </h2>
-            <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginBottom: '1.25rem' }}>
+            <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', marginBottom: 'var(--space-1250)' }}>
               Create tracking entity in Azure DevOps project board.
             </p>
 
-            <form onSubmit={handleCreateAdo} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+            <form onSubmit={handleCreateAdo} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
+              <div className="two-col" style={{ gap: 'var(--space-1000)' }}>
                 <div>
-                  <label className="form-label">Project *</label>
-                  <input
+                  <label htmlFor="resolverconsole-field-6" className="form-label">Project *</label>
+                  <input id="resolverconsole-field-6"
                     type="text"
                     className="input"
                     value={adoProject}
@@ -790,8 +747,8 @@ export const ResolverConsole: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="form-label">Work Item Type *</label>
-                  <select
+                  <label htmlFor="resolverconsole-field-7" className="form-label">Work Item Type *</label>
+                  <select id="resolverconsole-field-7"
                     className="input"
                     value={adoWorkItemType}
                     onChange={(e) => setAdoWorkItemType(e.target.value)}
@@ -804,8 +761,8 @@ export const ResolverConsole: React.FC = () => {
               </div>
 
               <div>
-                <label className="form-label">Title *</label>
-                <input
+                <label htmlFor="resolverconsole-field-8" className="form-label">Title *</label>
+                <input id="resolverconsole-field-8"
                   type="text"
                   className="input"
                   value={adoTitle}
@@ -814,7 +771,7 @@ export const ResolverConsole: React.FC = () => {
                 />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)' }}>
                 <button
                   type="button"
                   onClick={() => setIsAdoModalOpen(false)}
@@ -837,3 +794,7 @@ export const ResolverConsole: React.FC = () => {
     </div>
   );
 };
+
+
+
+

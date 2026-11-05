@@ -101,10 +101,10 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
     <div
       className={`ticket-history-view ${className}`}
       style={{
-        background: 'rgba(0, 0, 0, 0.2)',
+        background: 'var(--bg-card)',
         borderRadius: 'var(--radius-md)',
         border: '1px solid var(--border-subtle)',
-        padding: '1.25rem',
+        padding: 'var(--space-1250)',
       }}
     >
       <div
@@ -112,15 +112,15 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          marginBottom: '1rem',
+          marginBottom: 'var(--space-1000)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
           <History size={16} color="var(--primary)" />
           <h4
             style={{
               margin: 0,
-              fontSize: '0.95rem',
+              fontSize: 'var(--fs-950)',
               fontWeight: 600,
               color: 'var(--text-primary)',
             }}
@@ -135,9 +135,9 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '0.35rem',
-            fontSize: '0.75rem',
-            padding: '0.25rem 0.6rem',
+            gap: 'var(--space-350)',
+            fontSize: 'var(--fs-750)',
+            padding: 'var(--space-250) var(--space-600)',
           }}
           title="Refresh transition history"
           aria-label="Refresh transition history"
@@ -158,10 +158,10 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '0.5rem',
-            padding: '1.5rem',
+            gap: 'var(--space-500)',
+            padding: 'var(--space-1500)',
             color: 'var(--text-muted)',
-            fontSize: '0.85rem',
+            fontSize: 'var(--fs-850)',
           }}
         >
           <RefreshCw
@@ -178,16 +178,16 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
           style={{
             display: 'flex',
             alignItems: 'flex-start',
-            gap: '0.5rem',
-            padding: '0.75rem 1rem',
+            gap: 'var(--space-500)',
+            padding: 'var(--space-750) var(--space-1000)',
             borderRadius: 'var(--radius-md)',
-            background: 'rgba(239, 68, 68, 0.1)',
-            border: '1px solid rgba(239, 68, 68, 0.3)',
-            color: '#fca5a5',
-            fontSize: '0.8125rem',
+            background: 'var(--danger-bg)',
+            border: '1px solid var(--danger-border)',
+            color: 'var(--danger-text)',
+            fontSize: 'var(--fs-812)',
           }}
         >
-          <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '0.1rem' }} />
+          <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 'var(--space-100)' }} />
           <div>{errorMessage}</div>
         </div>
       )}
@@ -197,9 +197,9 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
           data-testid="history-empty"
           style={{
             textAlign: 'center',
-            padding: '1.5rem 1rem',
+            padding: 'var(--space-1500) var(--space-1000)',
             color: 'var(--text-muted)',
-            fontSize: '0.8125rem',
+            fontSize: 'var(--fs-812)',
           }}
         >
           No lifecycle transitions recorded yet.
@@ -212,7 +212,7 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
           style={{
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.75rem',
+            gap: 'var(--space-750)',
           }}
         >
           {history.map((item, index) => (
@@ -221,11 +221,11 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
               data-testid="history-item"
               style={{
                 position: 'relative',
-                padding: '0.75rem 1rem',
+                padding: 'var(--space-750) var(--space-1000)',
                 borderRadius: 'var(--radius-md)',
-                background: 'rgba(255, 255, 255, 0.03)',
+                background: 'var(--bg-primary)',
                 border: '1px solid var(--border-subtle)',
-                fontSize: '0.8125rem',
+                fontSize: 'var(--fs-812)',
               }}
             >
               {/* Header: Transitions and Timestamp */}
@@ -235,27 +235,27 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
                   justifyContent: 'space-between',
                   alignItems: 'center',
                   flexWrap: 'wrap',
-                  gap: '0.5rem',
-                  marginBottom: '0.35rem',
+                  gap: 'var(--space-500)',
+                  marginBottom: 'var(--space-350)',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-400)', flexWrap: 'wrap' }}>
                   {item.fromStatus ? (
                     <>
-                      <span className={`badge ${getStatusBadgeClass(item.fromStatus)}`} style={{ fontSize: '0.7rem' }}>
+                      <span className={`badge ${getStatusBadgeClass(item.fromStatus)}`} style={{ fontSize: 'var(--fs-700)' }}>
                         {formatStatus(item.fromStatus)}
                       </span>
                       <ArrowRight size={12} color="var(--text-muted)" />
                     </>
                   ) : (
                     <>
-                      <span className="badge badge-secondary" style={{ fontSize: '0.7rem' }}>
+                      <span className="badge badge-secondary" style={{ fontSize: 'var(--fs-700)' }}>
                         SUBMITTED
                       </span>
                       <ArrowRight size={12} color="var(--text-muted)" />
                     </>
                   )}
-                  <span className={`badge ${getStatusBadgeClass(item.toStatus)}`} style={{ fontSize: '0.7rem' }}>
+                  <span className={`badge ${getStatusBadgeClass(item.toStatus)}`} style={{ fontSize: 'var(--fs-700)' }}>
                     {formatStatus(item.toStatus)}
                   </span>
                 </div>
@@ -264,9 +264,9 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '0.3rem',
+                    gap: 'var(--space-300)',
                     color: 'var(--text-muted)',
-                    fontSize: '0.75rem',
+                    fontSize: 'var(--fs-750)',
                   }}
                 >
                   <Clock size={12} />
@@ -281,8 +281,8 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '0.35rem',
-                  fontSize: '0.75rem',
+                  gap: 'var(--space-350)',
+                  fontSize: 'var(--fs-750)',
                   color: 'var(--text-secondary)',
                   marginBottom: item.transitionReason ? '0.35rem' : 0,
                 }}
@@ -290,7 +290,7 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
                 <User size={12} color="var(--primary)" />
                 <span style={{ fontWeight: 600 }}>{item.actorName || 'System'}</span>
                 {item.actorType && (
-                  <span style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-700)' }}>
                     ({item.actorType})
                   </span>
                 )}
@@ -302,16 +302,17 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
                   style={{
                     display: 'flex',
                     alignItems: 'flex-start',
-                    gap: '0.35rem',
-                    color: 'var(--text-secondary)',
-                    fontSize: '0.775rem',
-                    background: 'rgba(0, 0, 0, 0.25)',
-                    padding: '0.35rem 0.5rem',
+                    gap: 'var(--space-350)',
+                    color: 'var(--text-primary)',
+                    fontSize: 'var(--fs-775)',
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-subtle)',
+                    padding: 'var(--space-350) var(--space-500)',
                     borderRadius: 'var(--radius-sm)',
-                    marginTop: '0.25rem',
+                    marginTop: 'var(--space-250)',
                   }}
                 >
-                  <MessageSquare size={12} style={{ flexShrink: 0, marginTop: '0.15rem' }} />
+                  <MessageSquare size={12} style={{ flexShrink: 0, marginTop: 'var(--space-150)' }} />
                   <span>{item.transitionReason}</span>
                 </div>
               )}
@@ -322,3 +323,4 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
     </div>
   );
 };
+

@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import type { User } from '../types';
 import { Shield, Sparkles, UserCheck, Wrench, ShieldAlert, LogOut } from 'lucide-react';
 
