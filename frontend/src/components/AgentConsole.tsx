@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import type { TicketSummary, TriageDetails, Department, TicketPriority } from '../types';
 import { api } from '../services/api';
+import { TicketHistoryView } from './TicketHistoryView';
 import { 
   Sparkles, 
   CheckCircle2, 
@@ -39,7 +40,22 @@ export const AgentConsole: React.FC = () => {
 
   const [queueMode, setQueueMode] = useState<'MANUAL' | 'ALL'>('ALL');
 
-  const loadData = async (mode: 'MANUAL' | 'ALL' = queueMode) => {
+  const selectTicket = useCallback(async (ticket: TicketSummary) => {
+    setSelectedTicket(ticket);
+    try {
+      const details = await api.getTriageDetails(ticket.id).catch(() => null);
+      setTriageDetails(details);
+      
+      if (details) {
+        setOverridePriority(details.recommendedPriority || 'P3');
+        setOverrideCategory(details.category || 'SERVICE_REQUEST');
+      }
+    } catch (err: any) {
+      console.error('Failed to load triage details', err);
+    }
+  }, []);
+
+  const loadData = useCallback(async (mode: 'MANUAL' | 'ALL' = queueMode) => {
     setLoading(true);
     try {
       const queuePromise = mode === 'MANUAL' 
@@ -54,33 +70,49 @@ export const AgentConsole: React.FC = () => {
       setQueue(list);
       setDepartments(deptRes || []);
       if (list.length > 0 && (!selectedTicket || !list.find(t => t.id === selectedTicket.id))) {
-        selectTicket(list[0]);
+        void selectTicket(list[0]);
       }
     } catch (err: any) {
       setNotification({ type: 'error', message: err.message || 'Failed to load triage queue' });
     } finally {
       setLoading(false);
     }
-  };
+  }, [queueMode, selectedTicket, selectTicket]);
 
   useEffect(() => {
-    loadData(queueMode);
-  }, [queueMode]);
+    let active = true;
+    const queuePromise = queueMode === 'MANUAL'
+      ? api.getManualTriageQueue(0, 50)
+      : api.getTickets({ size: 50 });
 
-  const selectTicket = async (ticket: TicketSummary) => {
-    setSelectedTicket(ticket);
-    try {
-      const details = await api.getTriageDetails(ticket.id).catch(() => null);
-      setTriageDetails(details);
-      
-      if (details) {
-        setOverridePriority(details.recommendedPriority || 'P3');
-        setOverrideCategory(details.category || 'SERVICE_REQUEST');
+    Promise.all([
+      queuePromise,
+      api.getDepartments().catch(() => [] as Department[])
+    ]).then(([queueRes, deptRes]) => {
+      if (!active) return;
+      const list = queueRes.content || [];
+      setQueue(list);
+      setDepartments(deptRes || []);
+      if (list.length > 0) {
+        setSelectedTicket(prev => {
+          if (!prev || !list.find(t => t.id === prev.id)) {
+            void selectTicket(list[0]);
+            return list[0];
+          }
+          return prev;
+        });
       }
-    } catch (err: any) {
-      console.error('Failed to load triage details', err);
-    }
-  };
+      setLoading(false);
+    }).catch((err: any) => {
+      if (!active) return;
+      setNotification({ type: 'error', message: err.message || 'Failed to load triage queue' });
+      setLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [queueMode, selectTicket]);
 
   const handleConfirmTriage = async () => {
     if (!selectedTicket) return;
@@ -505,6 +537,11 @@ export const AgentConsole: React.FC = () => {
                 <p style={{ fontSize: '0.8125rem' }}>Use Human Override to assign department and priority manually.</p>
               </div>
             )}
+
+            {/* Lifecycle Transition History (F-12) */}
+            <div style={{ marginTop: '1.25rem' }}>
+              <TicketHistoryView ticketId={selectedTicket.id} />
+            </div>
           </div>
         ) : (
           <div className="card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: 'calc(100vh - 220px)', color: 'var(--text-muted)' }}>

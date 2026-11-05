@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../services/api';
 import type { TicketDetail, TicketSummary, TicketType } from '../types';
+import { TicketHistoryView } from './TicketHistoryView';
 import {
   AlertCircle,
   CheckCircle2,
@@ -35,7 +36,7 @@ export const RequesterPortal: React.FC = () => {
   // Comments State
   const [commentText, setCommentText] = useState('');
 
-  const loadMyTickets = async () => {
+  const loadMyTickets = useCallback(async () => {
     setIsLoading(true);
     try {
       const res = await api.getMyTickets();
@@ -50,12 +51,31 @@ export const RequesterPortal: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [searchKeyword]);
 
   useEffect(() => {
-    if (activeTab === 'MY_TICKETS') {
-      loadMyTickets();
-    }
+    if (activeTab !== 'MY_TICKETS') return;
+    let active = true;
+    api.getMyTickets().then(
+      (res) => {
+        if (!active) return;
+        let list = res.content || [];
+        if (searchKeyword.trim()) {
+          const kw = searchKeyword.toLowerCase();
+          list = list.filter(t => t.title.toLowerCase().includes(kw) || t.ticketNumber.toLowerCase().includes(kw));
+        }
+        setTickets(list);
+        setIsLoading(false);
+      },
+      (err: any) => {
+        if (!active) return;
+        setErrorMessage(err.message || 'Failed to load tickets');
+        setIsLoading(false);
+      }
+    );
+    return () => {
+      active = false;
+    };
   }, [activeTab, searchKeyword]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -580,6 +600,11 @@ export const RequesterPortal: React.FC = () => {
                   Reply
                 </button>
               </div>
+            </div>
+
+            {/* Lifecycle Transition History (F-12) */}
+            <div style={{ marginTop: '1.5rem' }}>
+              <TicketHistoryView ticketId={selectedTicket.id} />
             </div>
           </div>
         </div>

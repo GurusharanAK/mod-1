@@ -10,6 +10,7 @@ import type {
   TicketDetail,
   TicketPriority,
   TicketStatus,
+  TicketStatusHistory,
   TicketSummary,
   TicketType,
   TriageDetails,
@@ -294,6 +295,11 @@ export class ApiService {
       resolutionSummary,
       rootCauseCategory,
     });
+    return res.data;
+  }
+
+  async getTicketHistory(id: number): Promise<TicketStatusHistory[]> {
+    const res = await this.client.get<TicketStatusHistory[]>(`/tickets/${id}/history`);
     return res.data;
   }
 

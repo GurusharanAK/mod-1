@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import type {
   AuditLog,
   AuditVerificationResult,
@@ -61,11 +61,7 @@ export const AdminConsole: React.FC = () => {
   const [dlqItems, setDlqItems] = useState<FailedIntegration[]>([]);
   const [retryingDlqId, setRetryingDlqId] = useState<number | null>(null);
 
-  useEffect(() => {
-    loadTabData();
-  }, [activeTab]);
-
-  const loadTabData = async () => {
+  const loadTabData = useCallback(async () => {
     setLoading(true);
     try {
       if (activeTab === 'AUDIT') {
@@ -93,7 +89,49 @@ export const AdminConsole: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeTab]);
+
+  useEffect(() => {
+    let active = true;
+    const fetchData = async () => {
+      try {
+        if (activeTab === 'AUDIT') {
+          const res = await api.getAuditLogs(0, 50);
+          if (active) setAuditLogs(res.content || []);
+        } else if (activeTab === 'CONFIGS') {
+          const res = await api.getConfigs();
+          if (active) setConfigs(res || []);
+        } else if (activeTab === 'DEPTS') {
+          const res = await api.getDepartments();
+          if (active) setDepartments(res || []);
+        } else if (activeTab === 'SLA') {
+          const [policies, hols] = await Promise.all([
+            api.getSlaPolicies().catch(() => [] as SlaPolicy[]),
+            api.getCalendarHolidays(1).catch(() => [] as CalendarHoliday[])
+          ]);
+          if (active) {
+            setSlaPolicies(policies);
+            setHolidays(hols);
+          }
+        } else if (activeTab === 'DLQ') {
+          const res = await api.getFailedIntegrations(0, 50);
+          if (active) setDlqItems(res.content || []);
+        }
+      } catch (err: any) {
+        if (active) {
+          setNotification({ type: 'error', message: err.message || 'Failed to load administration data' });
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    void fetchData();
+
+    return () => {
+      active = false;
+    };
+  }, [activeTab]);
 
   const handleVerifyChain = async () => {
     setVerifyingAudit(true);

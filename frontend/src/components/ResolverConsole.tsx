@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import type { TicketSummary, TicketDetail, TicketStatus } from '../types';
 import { api } from '../services/api';
+import { TicketHistoryView } from './TicketHistoryView';
 import {
   Wrench,
   AlertOctagon,
@@ -48,7 +49,19 @@ export const ResolverConsole: React.FC = () => {
   const [commentText, setCommentText] = useState('');
   const [isInternalComment, setIsInternalComment] = useState(false);
 
-  const loadTickets = async () => {
+  const selectTicket = useCallback(async (ticket: TicketSummary) => {
+    setSelectedTicket(ticket);
+    try {
+      const detail = await api.getTicketDetail(ticket.id);
+      setTicketDetail(detail);
+      setJiraSummary(`[${ticket.ticketNumber}] ${ticket.title}`);
+      setAdoTitle(`[${ticket.ticketNumber}] ${ticket.title}`);
+    } catch (err: any) {
+      console.error('Failed to load ticket detail', err);
+    }
+  }, []);
+
+  const loadTickets = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.getTickets({ size: 100 });
@@ -60,30 +73,46 @@ export const ResolverConsole: React.FC = () => {
       }
       setTickets(all);
       if (all.length > 0 && !selectedTicket) {
-        selectTicket(all[0]);
+        void selectTicket(all[0]);
       }
     } catch (err: any) {
       setNotification({ type: 'error', message: err.message || 'Failed to load assigned tickets' });
     } finally {
       setLoading(false);
     }
-  };
+  }, [statusFilter, selectedTicket, selectTicket]);
 
   useEffect(() => {
-    loadTickets();
-  }, [statusFilter]);
+    let active = true;
+    api.getTickets({ size: 100 }).then(res => {
+      if (!active) return;
+      let all = res.content || [];
+      if (statusFilter === 'ACTIVE') {
+        all = all.filter(t => ['TRIAGED', 'ASSIGNED', 'IN_PROGRESS', 'PENDING_REQUESTER'].includes(t.status));
+      } else if (statusFilter !== 'ALL') {
+        all = all.filter(t => t.status === statusFilter);
+      }
+      setTickets(all);
+      if (all.length > 0) {
+        setSelectedTicket(prev => {
+          if (!prev || !all.find(t => t.id === prev.id)) {
+            void selectTicket(all[0]);
+            return all[0];
+          }
+          return prev;
+        });
+      }
+      setLoading(false);
+    }).catch((err: any) => {
+      if (!active) return;
+      setNotification({ type: 'error', message: err.message || 'Failed to load assigned tickets' });
+      setLoading(false);
+    });
 
-  const selectTicket = async (ticket: TicketSummary) => {
-    setSelectedTicket(ticket);
-    try {
-      const detail = await api.getTicketDetail(ticket.id);
-      setTicketDetail(detail);
-      setJiraSummary(`[${ticket.ticketNumber}] ${ticket.title}`);
-      setAdoTitle(`[${ticket.ticketNumber}] ${ticket.title}`);
-    } catch (err: any) {
-      console.error('Failed to load ticket detail', err);
-    }
-  };
+    return () => {
+      active = false;
+    };
+  }, [statusFilter, selectTicket]);
 
   const handleTransition = async (targetStatus: TicketStatus, reason?: string, resSummary?: string, rcCategory?: string) => {
     if (!selectedTicket) return;
@@ -547,6 +576,11 @@ export const ResolverConsole: React.FC = () => {
                   </div>
                 </div>
               </form>
+            </div>
+
+            {/* Lifecycle Transition History (F-12) */}
+            <div style={{ marginTop: '0.25rem' }}>
+              <TicketHistoryView ticketId={ticketDetail.id} />
             </div>
           </div>
         ) : (

@@ -83,6 +83,16 @@ export interface TicketComment {
   createdAt: string;
 }
 
+export interface TicketStatusHistory {
+  id: number;
+  fromStatus: TicketStatus | null;
+  toStatus: TicketStatus;
+  actorName: string;
+  actorType: string;
+  transitionReason?: string | null;
+  createdAt: string;
+}
+
 export interface TriageDetails {
   ticketId: number;
   ticketNumber?: string;
