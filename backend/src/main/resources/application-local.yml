@@ -1,0 +1,39 @@
+spring:
+  autoconfigure:
+    exclude:
+      - org.redisson.spring.starter.RedissonAutoConfigurationV2
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+  datasource:
+    url: jdbc:h2:mem:doslocaldb;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    properties:
+      hibernate:
+        format_sql: false
+  flyway:
+    enabled: false
+
+dos:
+  auth:
+    jwt-secret: c2VjdXJlX2p3dF9zZWNyZXRfa2V5X2Zvcl9kb3Nfc3VwcG9ydF9idWdfcmFpc2luZ19hcHBsaWNhdGlvbl8yMDI2IQ==
+    access-token-expiration-ms: 900000
+    refresh-token-expiration-ms: 604800000
+    max-failed-attempts: 5
+    lockout-duration-ms: 900000
+    dev-login-enabled: true
+  triage:
+    ai:
+      confidence-threshold: 0.75
+      timeout-seconds: 5
+
+server:
+  port: 8080
+
+logging:
+  level:
+    com.org.dos.support: INFO

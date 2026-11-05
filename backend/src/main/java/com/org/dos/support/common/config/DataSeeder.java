@@ -1,0 +1,194 @@
+package com.org.dos.support.common.config;
+
+import com.org.dos.support.auth.model.Role;
+import com.org.dos.support.auth.model.User;
+import com.org.dos.support.auth.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Set;
+
+/**
+ * Seeds initial users for development and testing environments.
+ * Traceability: FR-42
+ */
+@Component
+public class DataSeeder implements CommandLineRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(DataSeeder.class);
+
+    private final UserRepository userRepository;
+    private final com.org.dos.support.triage.repository.DepartmentRepository departmentRepository;
+    private final com.org.dos.support.sla.repository.BusinessCalendarRepository businessCalendarRepository;
+    private final com.org.dos.support.sla.repository.SlaPolicyRepository slaPolicyRepository;
+    private final com.org.dos.support.sla.repository.SlaPolicyTargetRepository slaPolicyTargetRepository;
+    private final com.org.dos.support.admin.repository.SystemConfigurationRepository systemConfigurationRepository;
+    private final PasswordEncoder passwordEncoder;
+
+    public DataSeeder(
+            UserRepository userRepository,
+            com.org.dos.support.triage.repository.DepartmentRepository departmentRepository,
+            com.org.dos.support.sla.repository.BusinessCalendarRepository businessCalendarRepository,
+            com.org.dos.support.sla.repository.SlaPolicyRepository slaPolicyRepository,
+            com.org.dos.support.sla.repository.SlaPolicyTargetRepository slaPolicyTargetRepository,
+            com.org.dos.support.admin.repository.SystemConfigurationRepository systemConfigurationRepository,
+            PasswordEncoder passwordEncoder) {
+        this.userRepository = userRepository;
+        this.departmentRepository = departmentRepository;
+        this.businessCalendarRepository = businessCalendarRepository;
+        this.slaPolicyRepository = slaPolicyRepository;
+        this.slaPolicyTargetRepository = slaPolicyTargetRepository;
+        this.systemConfigurationRepository = systemConfigurationRepository;
+        this.passwordEncoder = passwordEncoder;
+    }
+
+    @Override
+    @Transactional
+    public void run(String... args) {
+        seedDepartments();
+        seedSlaDefaults();
+        seedConfigurations();
+        seedUsers();
+    }
+
+    private void seedDepartments() {
+        if (departmentRepository.count() > 0) {
+            return;
+        }
+        log.info("Seeding initial resolver departments (FR-07, OQ-03)...");
+        departmentRepository.saveAll(java.util.List.of(
+                new com.org.dos.support.triage.model.Department("IT_SUPPORT", "IT Support", "General desktop, hardware, office software, and network support"),
+                new com.org.dos.support.triage.model.Department("DEVOPS_INFRA", "DevOps & Cloud Infrastructure", "Cloud platforms, servers, databases, and CI/CD pipelines"),
+                new com.org.dos.support.triage.model.Department("PLATFORM_ENGINEERING", "Engineering / Platform Core", "Core backend APIs, microservices, and web applications"),
+                new com.org.dos.support.triage.model.Department("INFOSEC", "Information Security", "Security alerts, access controls, compliance, and VPN authentication"),
+                new com.org.dos.support.triage.model.Department("HR_FACILITIES", "HR & Facilities", "Employee onboarding, physical office access, and facilities")
+        ));
+        log.info("Successfully seeded 5 resolver departments.");
+    }
+
+    private void seedSlaDefaults() {
+        if (businessCalendarRepository.count() > 0) {
+            return;
+        }
+        log.info("Seeding default business calendar and SLA policies (FR-14, FR-38, OQ-02)...");
+        com.org.dos.support.sla.model.BusinessCalendar standardCalendar = new com.org.dos.support.sla.model.BusinessCalendar(
+                "Standard Business Calendar",
+                "UTC",
+                java.time.LocalTime.of(9, 0),
+                java.time.LocalTime.of(18, 0),
+                "MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY",
+                true
+        );
+        standardCalendar = businessCalendarRepository.save(standardCalendar);
+
+        com.org.dos.support.sla.model.SlaPolicy defaultPolicy = new com.org.dos.support.sla.model.SlaPolicy(
+                "Standard Corporate SLA",
+                "Default corporate SLA policy across all priority tiers",
+                standardCalendar,
+                true
+        );
+        defaultPolicy = slaPolicyRepository.save(defaultPolicy);
+
+        slaPolicyTargetRepository.saveAll(java.util.List.of(
+                new com.org.dos.support.sla.model.SlaPolicyTarget(defaultPolicy, com.org.dos.support.ticket.model.TicketPriority.P1, 15, 240, "50,75,90", true),
+                new com.org.dos.support.sla.model.SlaPolicyTarget(defaultPolicy, com.org.dos.support.ticket.model.TicketPriority.P2, 60, 480, "50,75,90", false),
+                new com.org.dos.support.sla.model.SlaPolicyTarget(defaultPolicy, com.org.dos.support.ticket.model.TicketPriority.P3, 240, 1440, "50,75,90", false),
+                new com.org.dos.support.sla.model.SlaPolicyTarget(defaultPolicy, com.org.dos.support.ticket.model.TicketPriority.P4, 480, 4320, "50,75,90", false)
+        ));
+        log.info("Successfully seeded default business calendar and 4 SLA policy priority targets.");
+    }
+
+    private void seedConfigurations() {
+        if (systemConfigurationRepository.count() > 0) {
+            return;
+        }
+        log.info("Seeding initial dynamic system configurations (FR-38, OQ-06, OQ-10, OQ-17)...");
+        systemConfigurationRepository.saveAll(java.util.List.of(
+                new com.org.dos.support.admin.model.SystemConfiguration("attachment.max-count", "5", "INTEGER", "Maximum attachments allowed per ticket", "SYSTEM_SEED"),
+                new com.org.dos.support.admin.model.SystemConfiguration("attachment.max-size-bytes", "10485760", "INTEGER", "Maximum size per attachment (10MB)", "SYSTEM_SEED"),
+                new com.org.dos.support.admin.model.SystemConfiguration("ai.triage.confidence-threshold", "0.75", "DECIMAL", "Minimum confidence for automatic triage", "SYSTEM_SEED"),
+                new com.org.dos.support.admin.model.SystemConfiguration("retention.closed-ticket-days", "2555", "INTEGER", "Retention window for closed tickets (7 years)", "SYSTEM_SEED"),
+                new com.org.dos.support.admin.model.SystemConfiguration("retention.attachment-days", "90", "INTEGER", "Retention window for attachments post-closure", "SYSTEM_SEED"),
+                new com.org.dos.support.admin.model.SystemConfiguration("auth.max-failed-attempts", "5", "INTEGER", "Consecutive failed login attempts before lockout", "SYSTEM_SEED"),
+                new com.org.dos.support.admin.model.SystemConfiguration("auth.lockout-minutes", "15", "INTEGER", "Account lockout duration in minutes", "SYSTEM_SEED")
+        ));
+        log.info("Successfully seeded system runtime configurations.");
+    }
+
+    private void seedUsers() {
+        if (userRepository.count() > 0) {
+            log.info("Users table already populated ({} users found). Skipping user seeding.", userRepository.count());
+            return;
+        }
+
+        log.info("Seeding initial persona accounts for testing and demonstration...");
+
+        String defaultPasswordHash = passwordEncoder.encode("Password@123");
+
+        // 1. Requester (FR-01, FR-36)
+        User requester = new User(
+                "requester",
+                defaultPasswordHash,
+                "EMP-001",
+                "Alice Requester",
+                "requester@dos.local",
+                "Engineering / Platform Core",
+                "Building A, 3rd Floor",
+                "John Lead",
+                "+1-555-0101",
+                Set.of(Role.ROLE_REQUESTER)
+        );
+        userRepository.save(requester);
+
+        // 2. Support Agent (FR-10, FR-31)
+        User agent = new User(
+                "agent",
+                defaultPasswordHash,
+                "EMP-002",
+                "Bob Support Agent",
+                "agent@dos.local",
+                "IT Support",
+                "Building B, Support Hub",
+                "Sarah Manager",
+                "+1-555-0102",
+                Set.of(Role.ROLE_SUPPORT_AGENT)
+        );
+        userRepository.save(agent);
+
+        // 3. Resolver (FR-19)
+        User resolver = new User(
+                "resolver",
+                defaultPasswordHash,
+                "EMP-003",
+                "Charlie Resolver",
+                "resolver@dos.local",
+                "DevOps & Cloud Infrastructure",
+                "Building C, Infra Lab",
+                "Dave Director",
+                "+1-555-0103",
+                Set.of(Role.ROLE_RESOLVER)
+        );
+        userRepository.save(resolver);
+
+        // 4. Administrator (FR-38)
+        User admin = new User(
+                "admin",
+                defaultPasswordHash,
+                "EMP-004",
+                "Dana Administrator",
+                "admin@dos.local",
+                "IT Operations",
+                "HQ Executive Tower",
+                "Executive Head",
+                "+1-555-0104",
+                Set.of(Role.ROLE_ADMINISTRATOR)
+        );
+        userRepository.save(admin);
+
+        log.info("Successfully seeded 4 personas: requester, agent, resolver, admin (default password: Password@123)");
+    }
+}

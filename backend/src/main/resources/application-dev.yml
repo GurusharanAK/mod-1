@@ -1,0 +1,10 @@
+# Development Profile Configuration
+logging:
+  level:
+    com.org.dos.support: DEBUG
+    org.springframework.security: INFO
+    org.hibernate.SQL: INFO
+
+dos:
+  auth:
+    dev-login-enabled: true # FR-42: Dev login enabled in dev profile

@@ -1,0 +1,132 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /
+
+spring:
+  application:
+    name: dos-support-module01
+  profiles:
+    active: dev
+
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/dos_support?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${DB_USER:dos_user}
+    password: ${DB_PASSWORD:dos_password}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 15
+      minimum-idle: 5
+      idle-timeout: 30000
+      connection-timeout: 20000
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+        format_sql: false
+        jdbc:
+          batch_size: 25
+    open-in-view: false
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 3000ms
+
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 50MB
+
+# Redisson Configuration (NFR-15)
+redisson:
+  address: "redis://${REDIS_HOST:localhost}:${REDIS_PORT:6379}"
+
+# Module 01 Specific Security & Business Configurations (FR-38, FR-39, FR-40, NFR-17)
+dos:
+  auth:
+    jwt-secret: ${JWT_SECRET:c2VjdXJlX2p3dF9zZWNyZXRfa2V5X2Zvcl9kb3Nfc3VwcG9ydF9idWdfcmFpc2luZ19hcHBsaWNhdGlvbl8yMDI2IQ==}
+    access-token-expiration-ms: 900000      # 15 minutes (FR-39)
+    refresh-token-expiration-ms: 604800000  # 7 days (FR-39)
+    max-failed-attempts: 5                  # Lockout after 5 failed logins (OQ-17)
+    lockout-duration-ms: 900000             # 15 minutes lockout window
+    cookie-secure: ${COOKIE_SECURE:false}
+    cookie-same-site: ${COOKIE_SAME_SITE:Strict}
+  integrations:
+    assignment:
+      webhook:
+        secret: ${ASSIGNMENT_WEBHOOK_SECRET:dos-assignment-webhook-default-secret-2026}
+        timestamp-tolerance-seconds: ${ASSIGNMENT_WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS:300}
+        signature-verification-enabled: ${ASSIGNMENT_WEBHOOK_SIGNATURE_VERIFICATION_ENABLED:true}
+  storage:
+    type: ${STORAGE_TYPE:local}
+    local-dir: ${LOCAL_STORAGE_DIR:target/storage/attachments}
+    s3:
+      endpoint: ${S3_ENDPOINT:http://localhost:9000}
+      region: ${S3_REGION:us-east-1}
+      access-key: ${S3_ACCESS_KEY:minioadmin}
+      secret-key: ${S3_SECRET_KEY:minioadmin}
+      bucket: ${S3_BUCKET:dos-attachments}
+      presigned-url-expiration-seconds: 900 # 15 minutes
+  ai:
+    api-key: ${ANTHROPIC_API_KEY:${AI_API_KEY:${DOS_AI_API_KEY:}}}
+  triage:
+    ai:
+      confidence-threshold: 0.75            # 75% threshold (FR-29, OQ-10)
+      timeout-seconds: 30                   # 30s timeout (§5.1)
+      model-name: "claude-3-5-sonnet-20241022"
+      prompt-version: "v1.1.0"
+  attachments:
+    max-files: 5                            # FR-02, OQ-06
+    max-size-bytes: 10485760                # 10 MB per file (FR-02, OQ-06)
+    allowed-content-types:
+      - image/png
+      - image/jpeg
+      - image/gif
+      - image/webp
+
+app:
+  sla:
+    scheduler-enabled: true                 # FR-15, FR-16 - SLA evaluation scheduler
+    sweep-interval-ms: 60000               # 1-minute sweep interval (FR-15, OQ-02)
+
+# Actuator & Observability (NFR-09)
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+
+# SpringDoc OpenAPI Configuration (NFR-08)
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+dos:
+  storage:
+    type: ${STORAGE_TYPE:s3}

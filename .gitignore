@@ -1,0 +1,38 @@
+# Environment configuration files
+.env
+.env*.local
+!.env.example
+
+# Build artifacts
+target/
+dist/
+build/
+*.class
+*.jar
+*.war
+
+# Node dependencies & logs
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# IDE & Editor files
+.idea/
+*.iml
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Storage & Temporary files
+target/storage/
+target/test-storage/
+*.log
+

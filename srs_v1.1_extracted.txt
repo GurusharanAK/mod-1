@@ -1,0 +1,838 @@
+SOFTWARE REQUIREMENTS SPECIFICATION
+Module 01 — Support & Bug Raising
+Delivery Operations Suite
+Version 1.1 | Refined Draft for Requirements Review
+Document Control
+--- ROW ---
+Item
+Detail
+--- ROW ---
+Document
+Software Requirements Specification — Module 01 (Support & Bug Raising)
+--- ROW ---
+Version
+1.1
+--- ROW ---
+Status
+Refined draft — pending stakeholder review
+--- ROW ---
+Scope
+Support ticket and bug raising, AI triage, assignment, SLA tracking, audit, historical record, and engineering tool integration
+--- ROW ---
+Intended audience
+Product owner, business analysts, architects, developers, QA, security, support operations
+Revision History
+--- ROW ---
+Version
+Date
+Summary of change
+--- ROW ---
+1.0
+—
+Initial draft.
+--- ROW ---
+1.1
+06 Oct 2026
+Added MVP scope and exclusions, glossary, requirement conventions, and release tagging. Separated SLA-risk from lifecycle state and defined the status model and transition rules. Added requirements for manual triage, duplicate handling, requester communication, reopen/cancel, search, reporting, and administration (FR-27 to FR-38). Replaced vague wording with measurable targets (marked as proposed). Added AI safety and attachment security controls, integration direction table, acceptance criteria per requirement group, traceability, assumptions, risks, and a structured open-questions register.
+Requirement Conventions
+"Shall" denotes a mandatory requirement; "should" denotes a recommended requirement; "may" denotes an optional capability.
+Priority uses MoSCoW: Must, Should, Could. Release shows the intended delivery: MVP or Phase 2.
+Values marked "(proposed)" are working defaults to be confirmed in the requirements workshops (see Section 15).
+Requirement IDs from v1.0 (FR-01 to FR-26, NFR-01 to NFR-10) are unchanged to preserve traceability.
+Table of Contents
+1. Introduction
+1.1 Purpose
+This SRS defines the functional, non-functional, integration, data, security, and operational requirements for Module 01 — Support & Bug Raising of the Delivery Operations Suite. The module lets employees raise support requests or software bugs using text and optional images; uses AI to extract key information and recommend a department and priority; routes the ticket to an ownership/assignment system; tracks the ticket against SLA commitments; and retains a complete record after closure.
+1.2 Scope
+The module covers the full lifecycle of a support request or engineering defect: submission, triage, classification, prioritisation, assignment, monitoring, resolution, closure, and retention. It integrates with Jira, Azure DevOps, and Git so that engineering activity and notifications connect to the support workflow.
+1.3 Objectives
+Give employees a simple way to submit text-based tickets with optional image attachments.
+Automatically classify each ticket using employee information and ticket content.
+Determine the most appropriate resolving department and recommend a priority consistent with applicable SLAs and the described severity/impact.
+Send classified tickets to a separate ownership/assignment system for allocation.
+Track status, ownership, SLA timers, and escalation conditions continuously.
+Retain a complete, auditable historical record of every ticket.
+Connect support tickets with engineering work in Jira, Azure DevOps, and Git.
+1.4 MVP Scope and Exclusions
+In scope for the MVP: ticket submission with images, AI triage with human override, manual triage fallback, assignment integration, status model, SLA tracking and escalation, audit trail, historical record, and Jira and Azure DevOps linking. Git association and advanced reporting are Phase 2 unless the workshops decide otherwise.
+Out of scope for this module: the ownership/assignment logic itself (owned by the external system), replacement of Jira or Azure DevOps as engineering systems of record, employee master data management, and external (non-employee) customer support.
+1.5 Glossary
+--- ROW ---
+Term
+Definition
+--- ROW ---
+Ticket
+A support request, bug, incident, or other supported submission raised by an employee.
+--- ROW ---
+Triage
+Validation and analysis of a new ticket to determine type, department, and priority.
+--- ROW ---
+Manual triage
+Review of a ticket by authorised support personnel when AI analysis is unavailable, unusable, or below the confidence threshold.
+--- ROW ---
+Resolver team
+The department or group responsible for resolving the ticket.
+--- ROW ---
+Assignment System
+The external system that determines and records the responsible team or person.
+--- ROW ---
+SLA policy
+A configurable agreement defining response and resolution targets, business hours, warning thresholds, and escalation recipients.
+--- ROW ---
+SLA risk
+A flag set when elapsed SLA time passes a configured warning threshold. It is an indicator on a ticket, not a lifecycle status.
+--- ROW ---
+Confidence threshold
+A configurable minimum AI confidence below which a recommendation is not applied automatically.
+2. Product Overview
+The solution is the support-management layer between the employee and the systems that perform assignment and engineering execution. High-level flow:
+Employee Submission → AI Triage → Department & Priority Determination → Ownership Assignment → SLA/Status Monitoring → Resolution → Closure & Historical Record, with Engineering/Notification Sync running alongside.
+2.1 Actors
+--- ROW ---
+Actor
+Role
+Primary Interaction
+--- ROW ---
+Employee / Requester
+Raises and follows up on tickets
+Submit ticket, attach images, view status, add comments, respond to clarification requests, receive updates, confirm or reopen
+--- ROW ---
+Support Agent
+Handles and triages tickets
+Review, override AI output, communicate, resolve, update status
+--- ROW ---
+Department / Resolver Team
+Provides technical or business resolution
+Accept, work on, escalate, resolve
+--- ROW ---
+Assignment System
+Determines and records ownership
+Receive classified ticket; return assigned team/person
+--- ROW ---
+Administrator
+Configures the system
+Manage users, roles, departments, SLAs, routing rules, integrations, retention and policies
+--- ROW ---
+AI Triage Service
+Assists automated analysis
+Extract issue details, category, department, priority, and rationale
+--- ROW ---
+Engineering Tools
+Support engineering execution
+Jira, Azure DevOps, and Git synchronisation and notifications
+2.2 Assumptions and Constraints
+Employees authenticate through the organisation's identity provider; employee attributes are available from an identity or employee master source.
+The Assignment System, Jira, and Azure DevOps expose documented APIs and, where possible, webhooks.
+AI triage uses the Claude API under approved credentials and data-handling policy.
+AI output is advisory; authorised personnel retain final authority over classification, department, and priority.
+This module is the system of record for the support ticket; Jira and Azure DevOps remain the systems of record for engineering work items.
+3. Functional Requirements
+3.1 Ticket Submission
+--- ROW ---
+ID
+Requirement
+Priority
+Release
+--- ROW ---
+FR-01
+The system shall allow an authenticated employee to create a ticket containing a text description of the request or bug, with a required summary/title and a description of up to a configured maximum length (proposed: 10,000 characters).
+Must
+MVP
+--- ROW ---
+FR-02
+The system shall allow the employee to attach one or more supported image files as visual evidence (proposed: PNG, JPG, GIF, WEBP; up to 5 files; up to 10 MB each).
+Must
+MVP
+--- ROW ---
+FR-03
+The system shall automatically associate the ticket with available requester attributes: name, employee ID, department, location, manager, and contact details, taken from the identity/employee source and not editable by the requester.
+Must
+MVP
+--- ROW ---
+FR-04
+The system shall generate a unique, immutable ticket identifier for every ticket and retain it throughout the lifecycle and in all integrations.
+Must
+MVP
+--- ROW ---
+FR-27
+The system shall validate submissions (required fields, attachment type, size, count) and return a clear, field-level error message on failure without losing the entered text.
+Must
+MVP
+--- ROW ---
+FR-28
+The system shall acknowledge a successful submission immediately with the ticket ID and initial status, before AI triage and assignment complete.
+Must
+MVP
+3.2 AI Triage
+--- ROW ---
+ID
+Requirement
+Priority
+Release
+--- ROW ---
+FR-05
+The system shall submit the ticket text, relevant requester metadata, and applicable routing and SLA policy context to the AI triage service for structured analysis. Image content shall be sent only if image analysis is approved (see Open Question OQ-12).
+Must
+MVP
+--- ROW ---
+FR-06
+The AI triage service shall return a structured classification: submission type (request, bug, incident, other), category, and affected application/service, plus extracted symptoms, urgency indicators, and keywords.
+Must
+MVP
+--- ROW ---
+FR-07
+The AI triage service shall recommend the department or resolver group most appropriate for handling the ticket, chosen only from the configured list.
+Must
+MVP
+--- ROW ---
+FR-08
+The AI triage service shall recommend a priority using ticket content, severity/impact indicators, and applicable SLA rules, chosen only from the configured priority scale.
+Must
+MVP
+--- ROW ---
+FR-09
+The system shall store the AI classification, recommended department, recommended priority, a concise rationale, and a confidence indicator, together with the model/prompt version, for review and audit.
+Should
+MVP
+--- ROW ---
+FR-10
+Authorised support personnel shall be able to override the AI classification, department, and priority. Each override shall record the user, timestamp, original value, new value, and a reason.
+Must
+MVP
+--- ROW ---
+FR-29
+The system shall apply AI recommendations automatically only when confidence meets a configurable threshold and output validation passes; otherwise the ticket shall be routed to the manual triage queue.
+Must
+MVP
+--- ROW ---
+FR-30
+The system should detect probable duplicate tickets (open tickets from the same or different requesters about the same issue), suggest linking them, and allow an agent to merge or link without losing either record.
+Should
+Phase 2
+3.3 Assignment
+--- ROW ---
+ID
+Requirement
+Priority
+Release
+--- ROW ---
+FR-11
+The system shall send the classified ticket to the designated external Assignment System, including ticket ID, classification, department, priority, SLA deadlines, and a link to the ticket.
+Must
+MVP
+--- ROW ---
+FR-12
+The system shall receive and store the assigned team/person and assignment timestamp returned by the Assignment System, and shall retain the full assignment history.
+Must
+MVP
+--- ROW ---
+FR-17
+The system shall support reassignment and escalation when ownership is unavailable, progress is insufficient, or the SLA is at risk, recording the reason and the new owner.
+Must
+MVP
+--- ROW ---
+FR-31
+The system shall provide a manual triage queue where authorised personnel review, correct, and release tickets whose AI analysis failed, was below threshold, or whose SLA policy could not be determined.
+Must
+MVP
+3.4 Status, Resolution and Closure
+--- ROW ---
+ID
+Requirement
+Priority
+Release
+--- ROW ---
+FR-13
+The system shall maintain the current ticket status and a complete status history (who or what changed it, when, and why) in accordance with the status model in Section 4.
+Must
+MVP
+--- ROW ---
+FR-18
+Authorised users and integrated systems shall be able to update ticket status, subject to role-based access control and the permitted transitions in Section 4.
+Must
+MVP
+--- ROW ---
+FR-19
+The resolver shall record resolution details (summary, root cause category where known, and resolver) and mark the ticket Resolved.
+Must
+MVP
+--- ROW ---
+FR-20
+The system shall support closure once the configured conditions are met: requester confirmation, or automatic closure after a configurable period without response after resolution (proposed: 5 business days).
+Must
+MVP
+--- ROW ---
+FR-32
+The system shall allow a requester or authorised user to reopen a Resolved or Closed ticket within a configurable window (proposed: 14 days), preserving history and recording SLA treatment per policy.
+Should
+MVP
+--- ROW ---
+FR-33
+The system shall allow a resolver to place a ticket in Pending Requester when more information is needed, notify the requester, and apply the SLA pause rules defined in Section 6.
+Must
+MVP
+--- ROW ---
+FR-34
+The system shall allow a requester to cancel their own ticket before work begins, and allow an agent to mark a ticket as Duplicate or Rejected with a mandatory reason.
+Should
+MVP
+3.5 SLA and Escalation
+--- ROW ---
+ID
+Requirement
+Priority
+Release
+--- ROW ---
+FR-14
+The system shall calculate and track response and resolution deadlines based on ticket priority and the applicable SLA policy, including business hours and holidays.
+Must
+MVP
+--- ROW ---
+FR-15
+The system shall identify tickets approaching their SLA deadline at configurable thresholds (proposed: 50%, 75%, 90% of elapsed time) and trigger configured notifications or escalation actions.
+Must
+MVP
+--- ROW ---
+FR-16
+The system shall detect SLA breaches and record the breach, timestamp, applicable SLA policy, target missed, and escalation action taken.
+Must
+MVP
+3.6 Integrations and Notifications
+--- ROW ---
+ID
+Requirement
+Priority
+Release
+--- ROW ---
+FR-22
+The system shall support creating, linking, and synchronising relevant Jira issues, including identifiers and status updates, as defined in Section 8.
+Must
+MVP
+--- ROW ---
+FR-23
+The system shall support linking and synchronising relevant Azure DevOps work items or bugs, including identifiers and status updates, as defined in Section 8.
+Must
+MVP
+--- ROW ---
+FR-24
+The system should associate commits, branches, pull requests, or repository references with engineering work where the integration supports it.
+Should
+Phase 2
+--- ROW ---
+FR-25
+The system shall send notifications to relevant users through configured channels, including integrated engineering tools, rather than relying exclusively on email. Notification events and recipients shall be configurable.
+Must
+MVP
+3.7 Records, Visibility and Administration
+--- ROW ---
+ID
+Requirement
+Priority
+Release
+--- ROW ---
+FR-21
+The system shall retain the complete ticket record: original request, attachment metadata and storage references, AI results, assignment history, status history, SLA events, comments, resolution, and closure information.
+Must
+MVP
+--- ROW ---
+FR-26
+The system shall record significant actions in an append-only audit trail, including creation, classification, overrides, assignment, reassignment, SLA events, status changes, integration events, resolution, closure, and administrative changes. Each entry shall identify the actor (user, service, or integration) and timestamp.
+Must
+MVP
+--- ROW ---
+FR-35
+The system shall let authorised users search and filter tickets by ID, requester, status, department, priority, assignee, SLA state, date range, and keyword.
+Must
+MVP
+--- ROW ---
+FR-36
+The requester shall be able to view the status, assignee, and public comments of their own tickets, add comments or attachments, and respond to clarification requests. Internal notes shall not be visible to the requester.
+Must
+MVP
+--- ROW ---
+FR-37
+The system should provide operational reporting: ticket volumes, SLA compliance, AI recommendation accuracy and override rate, reassignment rate, and integration failure counts.
+Should
+Phase 2
+--- ROW ---
+FR-38
+Administrators shall be able to configure departments, routing rules, priority scale, SLA policies, escalation recipients, business calendars, notification rules, attachment limits, AI confidence threshold, and retention policy without code changes.
+Must
+MVP
+4. Ticket Lifecycle and Workflow
+v1.0 listed "SLA Risk / Escalation" as a lifecycle state. In v1.1 it is a flag and event that can occur in any active state, so a ticket can be both In Progress and at SLA risk. Exact transition rules may be refined during detailed design.
+4.1 Status Model
+--- ROW ---
+Status
+Meaning
+SLA clock
+--- ROW ---
+Submitted
+Employee has submitted text and optional images; validation passed.
+Running
+--- ROW ---
+Triage
+AI analysis in progress, or awaiting retry.
+Running
+--- ROW ---
+Manual Triage
+AI failed, was below threshold, or SLA policy undetermined; awaiting human review.
+Running (policy-dependent)
+--- ROW ---
+Classified
+Type, category, department, and priority determined.
+Running
+--- ROW ---
+Assignment Pending
+Sent to the Assignment System; awaiting result (or queued for retry).
+Running
+--- ROW ---
+Assigned
+Responsible team/person recorded.
+Running
+--- ROW ---
+In Progress
+Resolver is working on the ticket.
+Running
+--- ROW ---
+Pending Requester
+Waiting for information from the requester.
+Paused
+--- ROW ---
+Resolved
+Resolution recorded; awaiting requester confirmation.
+Stopped
+--- ROW ---
+Closed
+Finalised and retained as historical record.
+Stopped
+--- ROW ---
+Reopened
+Resolved/Closed ticket returned to work.
+Per policy
+--- ROW ---
+Cancelled / Duplicate / Rejected
+Terminated without resolution, with mandatory reason.
+Stopped
+4.2 Permitted Transitions
+--- ROW ---
+From
+To (permitted)
+--- ROW ---
+Submitted
+Triage, Cancelled
+--- ROW ---
+Triage
+Classified, Manual Triage
+--- ROW ---
+Manual Triage
+Classified, Rejected, Duplicate
+--- ROW ---
+Classified
+Assignment Pending
+--- ROW ---
+Assignment Pending
+Assigned, Manual Triage (assignment failure after retries)
+--- ROW ---
+Assigned
+In Progress, Assignment Pending (reassignment), Cancelled
+--- ROW ---
+In Progress
+Pending Requester, Resolved, Assignment Pending (reassignment)
+--- ROW ---
+Pending Requester
+In Progress (requester responded or timeout rule), Cancelled
+--- ROW ---
+Resolved
+Closed, Reopened
+--- ROW ---
+Closed
+Reopened (within reopen window)
+--- ROW ---
+Reopened
+Assigned, In Progress
+5. AI Triage Requirements
+AI assists triage and is not the sole authority for business-critical priority or routing. The system shall retain AI output and let authorised personnel review or override it.
+5.1 Functional Behaviour
+Input: ticket text, requester information, department context, and relevant SLA/routing policy.
+Issue understanding: classify the submission as request, bug, incident, or other supported category.
+Information extraction: affected application/service, symptoms, urgency indicators, keywords.
+Department and priority recommendation, each with rationale and confidence.
+Output validation: the application shall validate AI output against permitted categories, departments, priorities, and SLA policies, using a strict structured format (for example JSON schema); invalid output shall be treated as a failure.
+Fallback: if AI analysis fails, times out (proposed: 30 seconds), or yields unusable or low-confidence output, the ticket enters the manual triage queue.
+Human review: authorised users can correct AI results; corrections are retained for accuracy measurement.
+5.2 AI Safety and Data Handling
+Ticket text is untrusted input. The design shall mitigate prompt injection by separating instructions from user content, validating outputs, and giving the AI service no ability to perform actions beyond returning a recommendation.
+Only the data necessary for triage shall be sent to the AI service; secrets, credentials, and unnecessary personal data shall be excluded or masked.
+The model version, prompt version, and parameters used for each recommendation shall be recorded.
+AI cost and latency shall be monitored, with rate limiting and retry with backoff for AI API calls.
+6. SLA and Escalation Requirements
+SLA behaviour shall be driven by configurable policies rather than hard-coded values. A policy may define response targets, resolution targets, warning thresholds, business hours, holidays, priority mappings, pause conditions, and escalation recipients.
+Each ticket shall be associated with exactly one applicable SLA policy, selected by configurable rules (for example priority, department, or requester group).
+The system shall calculate response and resolution deadlines at classification time and recalculate them when priority changes, recording the reason.
+The response SLA stops when the ticket is first acknowledged by a human resolver; the resolution SLA stops when the ticket reaches Resolved.
+SLA pause and resume shall occur per policy (default: pause in Pending Requester) and every pause, resume, warning, breach, and escalation shall be recorded.
+The system shall evaluate SLA state at regular intervals (proposed: at least every minute) and notify or escalate at the configured thresholds.
+If ownership changes, SLA timing shall follow the configured policy (default: timers continue, not reset).
+If no SLA policy can be determined, the ticket shall be flagged for manual review rather than receiving an incorrect SLA.
+6.1 Illustrative Priority Scale
+Illustrative only. Actual priorities and targets must come from the organisation's SLA agreements (OQ-02).
+--- ROW ---
+Priority
+Typical impact
+Response target
+Resolution target
+--- ROW ---
+P1 – Critical
+Service down or major business impact, no workaround
+TBC
+TBC
+--- ROW ---
+P2 – High
+Significant degradation, limited workaround
+TBC
+TBC
+--- ROW ---
+P3 – Medium
+Partial or minor impact, workaround exists
+TBC
+TBC
+--- ROW ---
+P4 – Low
+Request, question, cosmetic issue
+TBC
+TBC
+7. Data Requirements
+The minimum ticket record shall contain:
+--- ROW ---
+Data
+Requirement
+--- ROW ---
+Ticket ID
+Unique, immutable, system-generated identifier.
+--- ROW ---
+Requester
+Name, employee ID, department, location, manager, and relevant user metadata.
+--- ROW ---
+Content
+Title and original ticket text (preserved unedited); later edits stored as versions or comments.
+--- ROW ---
+Attachments
+File name, type, size, checksum, scan result, and secure storage reference.
+--- ROW ---
+Classification
+Request/bug type, category, affected service/application, final (post-override) values.
+--- ROW ---
+AI Output
+Recommended department and priority, extracted information, confidence, rationale, model and prompt version, and override details.
+--- ROW ---
+Assignment
+Assigned department/team/person, timestamps, and full history.
+--- ROW ---
+SLA
+Applicable policy, response and resolution deadlines, pauses, warnings, breaches, and escalations.
+--- ROW ---
+Status
+Current status and complete transition history.
+--- ROW ---
+Integration References
+Jira, Azure DevOps, Git, and Assignment System identifiers and sync state.
+--- ROW ---
+Communication
+Public comments, internal notes, notifications, and clarification requests.
+--- ROW ---
+Resolution
+Resolution summary, root cause category, resolver, and timestamp.
+--- ROW ---
+Audit
+Immutable record of creation, modification, and significant actions.
+--- ROW ---
+Retention
+Retention class and archive/deletion dates per policy (OQ-09).
+8. Integration Requirements
+The module shall integrate with an external Assignment System and engineering tools using documented APIs and event mechanisms.
+--- ROW ---
+System
+Purpose
+Direction
+Expected behaviour
+--- ROW ---
+Assignment System
+Assign responsible team/person
+Outbound request; inbound result
+API ticket submission; assignment results received by webhook or polling; reassignments synchronised.
+--- ROW ---
+Jira
+Engineering issue tracking
+Outbound create/link; inbound status
+Create or link issues for bugs; store issue key; synchronise status and resolution; send notifications where supported.
+--- ROW ---
+Azure DevOps
+Engineering work tracking
+Outbound create/link; inbound status
+Create or link work items/bugs; store work item ID; synchronise status.
+--- ROW ---
+Git
+Source-control traceability
+Inbound references
+Associate commits, branches, and pull requests with engineering work where supported (Phase 2).
+8.1 Integration Communication
+REST APIs for request/response operations such as creating or updating tickets and work items.
+Webhooks or event subscriptions where external systems can notify this platform of status or assignment changes; webhook receipts shall be authenticated and idempotent.
+GraphQL is optional and shall not be required for the MVP.
+Outbound calls shall carry an idempotency key so that retries do not create duplicate issues or assignments.
+Integration failures shall be logged and retried per a configurable policy (proposed: exponential backoff, up to 5 attempts), then surfaced to administrators as a failed-integration item.
+Conflict rule: where status differs between systems, the engineering system is authoritative for engineering status and this module is authoritative for support status; the mapping shall be configurable.
+9. Non-Functional Requirements
+Targets marked "(proposed)" are working values to be confirmed with stakeholders.
+--- ROW ---
+ID
+Category
+Requirement
+--- ROW ---
+NFR-01
+Security
+All ticket and user data shall be protected using authentication, authorisation, encryption in transit (TLS 1.2 or higher), and encryption at rest.
+--- ROW ---
+NFR-02
+Privacy
+Employee information and ticket content shall be accessible only to authorised users and services, on a least-privilege basis.
+--- ROW ---
+NFR-03
+Availability
+The service shall meet a monthly availability target (proposed: 99.5%), with defined RPO and RTO (proposed: RPO ≤ 15 minutes, RTO ≤ 4 hours).
+--- ROW ---
+NFR-04
+Performance
+Ticket submission acknowledgement shall return within 2 seconds at the 95th percentile (proposed). AI triage and external integration calls shall run asynchronously and shall not block submission.
+--- ROW ---
+NFR-05
+Scalability
+The architecture shall support growth in users, ticket volume, AI requests, and integration events without redesign of the core workflow. Target capacity to be set from expected volumes (OQ-14).
+--- ROW ---
+NFR-06
+Auditability
+Significant actions and data changes shall be traceable to a user, service, or integration event; audit records shall be tamper-evident.
+--- ROW ---
+NFR-07
+Reliability
+Transient integration failures shall recover through retry and error handling with no loss of submitted tickets.
+--- ROW ---
+NFR-08
+Maintainability
+The system shall use modular services and documented, versioned APIs so integrations can evolve independently.
+--- ROW ---
+NFR-09
+Observability
+Application, AI, SLA, integration, and security events shall be logged and measurable, with alerts for integration failure, queue backlog, and SLA engine delay.
+--- ROW ---
+NFR-10
+Usability
+An employee shall be able to submit a ticket with a title, description, and optional image in a single screen without technical knowledge. The interface should meet WCAG 2.1 AA.
+--- ROW ---
+NFR-11
+Data Retention
+Closed tickets and audit data shall be retained and archived according to the approved retention policy (OQ-09).
+--- ROW ---
+NFR-12
+Compatibility
+The submission interface shall work on current versions of the organisation's supported browsers and, if required, mobile devices (OQ-13).
+10. Security and Access Control
+Users shall authenticate through the organisation's approved identity provider (single sign-on).
+Role-based access control shall govern who can view, edit, assign, resolve, close, reopen, override AI results, and administer tickets. Requesters see only their own tickets.
+Attachments shall be validated for type (content inspection, not extension alone) and size, scanned for malware, stored with access controls, and served through time-limited secure links.
+Image metadata (EXIF) shall be handled according to privacy policy; screenshots may contain sensitive data, so attachment access shall follow ticket access.
+AI requests shall use approved API credentials and shall not expose secrets or unnecessary sensitive information.
+External integration credentials shall be stored in a secure secrets-management mechanism with rotation.
+All privileged and ticket-changing actions shall be included in the audit trail.
+11. Error Handling and Exceptional Cases
+--- ROW ---
+Condition
+Required behaviour
+--- ROW ---
+Image invalid, unsupported, or over size/count limit
+Show a clear validation error; keep the entered text; allow correction.
+--- ROW ---
+AI service unavailable, times out, or returns invalid output
+Create the ticket and route to Manual Triage; log the failure.
+--- ROW ---
+AI confidence below threshold
+Route to Manual Triage with the AI suggestion visible.
+--- ROW ---
+Assignment System unavailable
+Queue and retry without losing the submission; escalate to Manual Triage after retries are exhausted.
+--- ROW ---
+Jira, Azure DevOps, or Git integration fails
+Ticket remains available; log the failure; retry per policy; show sync state on the ticket.
+--- ROW ---
+SLA policy cannot be determined
+Flag for manual review; do not assign an unverified SLA.
+--- ROW ---
+Duplicate webhook or retried request
+Process idempotently; no duplicate records or actions.
+--- ROW ---
+Conflicting concurrent updates
+Apply optimistic concurrency; the second update is rejected or merged with a notice.
+12. Acceptance Criteria
+High-level acceptance criteria, mapped to requirements. Detailed test cases shall be derived during design.
+--- ROW ---
+Area
+Requirements
+Acceptance criterion
+--- ROW ---
+Submission
+FR-01–04, 27, 28
+Given an authenticated employee, when they submit a title and description with up to the allowed images, then a unique ticket ID and acknowledgement are returned within the target time and requester data is attached automatically. Invalid files produce a field-level error without data loss.
+--- ROW ---
+AI triage
+FR-05–09, 29
+Given a submitted ticket, when AI analysis succeeds above the confidence threshold, then a validated classification, department, priority, rationale, and confidence are stored. Otherwise the ticket appears in the manual triage queue.
+--- ROW ---
+Override
+FR-10, 31
+Given an authorised agent, when they change an AI value, then the new value takes effect and the original, reason, user, and time are recorded.
+--- ROW ---
+Assignment
+FR-11, 12, 17
+Given a classified ticket, when it is sent to the Assignment System, then the returned owner and timestamp are stored; if the system is down, the ticket is queued and retried without loss.
+--- ROW ---
+Status
+FR-13, 18, 32–34
+Only permitted transitions are accepted for authorised roles; every transition is stored in the status history; reopen, cancel, and pending-requester work as defined.
+--- ROW ---
+SLA
+FR-14–16
+Deadlines match the configured policy, business hours, and pauses; warnings fire at configured thresholds; breaches are recorded with timestamp, policy, and escalation action.
+--- ROW ---
+Integrations
+FR-22–25
+A bug ticket can create or link a Jira issue and an Azure DevOps work item; identifiers and status sync; a failed sync is logged, retried, and visible, and does not block the ticket.
+--- ROW ---
+Records and audit
+FR-21, 26, 35, 36
+A closed ticket retains its full record; the audit trail shows who or what performed each significant action; authorised users can find tickets by the defined filters; requesters see only their own tickets and public comments.
+--- ROW ---
+Administration
+FR-38
+An administrator can change routing, SLA, and threshold settings without a code release, and the change is audited.
+13. High-Level System Flow
+Employee submits ticket (text + optional images); submission is validated and acknowledged.
+Identity and requester information are attached.
+AI triage extracts issue, category, department, and priority recommendation; low-confidence or failed results go to manual triage.
+SLA policy validates or adjusts the applicable priority and calculates deadlines.
+Ticket is sent to the Assignment System; the assigned team/person is recorded.
+Resolver works the ticket; the status, SLA, and escalation engine monitors progress continuously.
+Jira, Azure DevOps, and Git integrations synchronise engineering activity and notifications.
+Ticket is resolved, confirmed or auto-closed, and closed.
+The complete record is retained for audit, reporting, and future reference.
+14. Risks
+--- ROW ---
+#
+Risk
+Mitigation
+--- ROW ---
+R1
+AI misclassifies or under-prioritises critical issues.
+Confidence threshold, validation, manual triage, override tracking, accuracy reporting.
+--- ROW ---
+R2
+Prompt injection or data leakage via ticket text or screenshots.
+Controls in Section 5.2; data minimisation; no action authority for AI.
+--- ROW ---
+R3
+Assignment System or engineering tool APIs are limited or change.
+Early API discovery; adapter layer; contract tests.
+--- ROW ---
+R4
+SLA definitions are unclear or inconsistent across departments.
+Resolve in SLA workshop before design; configurable policies.
+--- ROW ---
+R5
+Two-way status sync creates conflicts or loops.
+Source-of-truth rules, idempotency keys, event de-duplication.
+--- ROW ---
+R6
+Sensitive information in attachments.
+Access control, scanning, retention policy, restricted visibility.
+15. Open Questions Register
+These items must be finalised in requirements and architecture workshops. "Proposed default" is what this SRS currently assumes.
+--- ROW ---
+ID
+Question
+Proposed default
+Impacts
+--- ROW ---
+OQ-01
+What exact software is used for ownership and assignment, and what are its API and webhook capabilities?
+REST API with webhook callback
+FR-11, 12, 17
+--- ROW ---
+OQ-02
+What are the SLA agreements and response/resolution targets per priority?
+Four-level scale (Section 6.1)
+FR-08, 14–16
+--- ROW ---
+OQ-03
+Which departments and resolver groups exist, and what routing rules map issues to them?
+Configurable list and rules
+FR-07, 38
+--- ROW ---
+OQ-04
+Which exact Jira, Azure DevOps, and Git operations are required (create, link, sync, notify)?
+Create/link and status sync for Jira and ADO; Git links in Phase 2
+FR-22–24
+--- ROW ---
+OQ-05
+Which notification channels are mandatory besides email?
+Email plus integrated tool notifications
+FR-25
+--- ROW ---
+OQ-06
+Allowed image/file formats and maximum sizes and counts?
+PNG/JPG/GIF/WEBP, 5 files, 10 MB each
+FR-02, 27
+--- ROW ---
+OQ-07
+Supported ticket statuses and approval requirements?
+Status model in Section 4
+FR-13, 18, 20
+--- ROW ---
+OQ-08
+Which employee attributes are available from the identity/employee master?
+Name, ID, department, location, manager, email
+FR-03
+--- ROW ---
+OQ-09
+Retention period and archival policy for closed tickets and attachments?
+To be set by compliance
+FR-21, NFR-11
+--- ROW ---
+OQ-10
+AI output format, confidence threshold, and human-review policy?
+Strict JSON schema; threshold set after pilot
+FR-09, 29
+--- ROW ---
+OQ-11
+Data-handling restrictions for Claude API usage (what data may be sent, region, retention)?
+Minimum necessary data; no secrets
+FR-05, Sec. 5.2
+--- ROW ---
+OQ-12
+Should AI analyse image content, or only text, in the MVP?
+Text only in MVP; images stored for humans
+FR-05
+--- ROW ---
+OQ-13
+Are mobile access and other languages required?
+Responsive web, English
+NFR-10, 12
+--- ROW ---
+OQ-14
+Expected users and ticket volumes?
+To be provided by the business
+NFR-04, 05
+--- ROW ---
+OQ-15
+Should SLA clocks pause outside Pending Requester (for example, awaiting a third party)?
+Pause only in Pending Requester
+FR-14, Sec. 6

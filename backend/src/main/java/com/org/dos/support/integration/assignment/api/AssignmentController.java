@@ -1,0 +1,88 @@
+package com.org.dos.support.integration.assignment.api;
+
+import com.org.dos.support.auth.model.User;
+import com.org.dos.support.auth.repository.UserRepository;
+import com.org.dos.support.auth.security.UserContext;
+import com.org.dos.support.auth.security.UserPrincipal;
+import com.org.dos.support.common.error.BusinessException;
+import com.org.dos.support.common.error.ErrorCode;
+import com.org.dos.support.integration.assignment.dto.AssignmentHistoryResponse;
+import com.org.dos.support.integration.assignment.dto.EscalateTicketRequest;
+import com.org.dos.support.integration.assignment.dto.ReassignTicketRequest;
+import com.org.dos.support.integration.assignment.service.AssignmentService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Controller for ticket reassignment, escalation, and assignment history.
+ * Traceability: FR-11, FR-12, FR-17, FR-41
+ */
+@RestController
+@RequestMapping("/api/v1/assignments")
+@Tag(name = "Assignments & Escalation", description = "Operations for reassignment and priority escalation")
+public class AssignmentController {
+
+    private final AssignmentService assignmentService;
+    private final UserRepository userRepository;
+    private final UserContext userContext;
+
+    public AssignmentController(
+            AssignmentService assignmentService,
+            UserRepository userRepository,
+            UserContext userContext) {
+        this.assignmentService = assignmentService;
+        this.userRepository = userRepository;
+        this.userContext = userContext;
+    }
+
+    @PostMapping("/{ticketId}/reassign")
+    @PreAuthorize("hasAnyRole('SUPPORT_AGENT', 'RESOLVER', 'ADMINISTRATOR')")
+    @Operation(summary = "Reassign ticket", description = "Reassigns a ticket to another department, team, or agent with a mandatory reason")
+    public ResponseEntity<Map<String, Object>> reassignTicket(
+            @PathVariable Long ticketId,
+            @Valid @RequestBody ReassignTicketRequest request) {
+
+        User actor = getCurrentUser();
+        assignmentService.reassignTicket(ticketId, request, actor);
+        return ResponseEntity.ok(Map.of(
+                "status", "REASSIGNED",
+                "ticketId", ticketId
+        ));
+    }
+
+    @PostMapping("/{ticketId}/escalate")
+    @PreAuthorize("hasAnyRole('SUPPORT_AGENT', 'RESOLVER', 'ADMINISTRATOR')")
+    @Operation(summary = "Escalate ticket", description = "Escalates ticket priority and flags SLA risk")
+    public ResponseEntity<Map<String, Object>> escalateTicket(
+            @PathVariable Long ticketId,
+            @Valid @RequestBody EscalateTicketRequest request) {
+
+        User actor = getCurrentUser();
+        assignmentService.escalateTicket(ticketId, request, actor);
+        return ResponseEntity.ok(Map.of(
+                "status", "ESCALATED",
+                "ticketId", ticketId
+        ));
+    }
+
+    @GetMapping("/{ticketId}/history")
+    @PreAuthorize("hasAnyRole('SUPPORT_AGENT', 'RESOLVER', 'ADMINISTRATOR')")
+    @Operation(summary = "Get assignment history", description = "Returns complete chronological assignment and reassignment audit history")
+    public ResponseEntity<List<AssignmentHistoryResponse>> getAssignmentHistory(@PathVariable Long ticketId) {
+        return ResponseEntity.ok(assignmentService.getAssignmentHistory(ticketId));
+    }
+
+    private User getCurrentUser() {
+        UserPrincipal principal = userContext.getCurrentUser()
+                .orElseThrow(() -> new BusinessException(ErrorCode.ACCESS_DENIED, "Authentication required"));
+        return userRepository.findById(principal.getId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND, "User not found"));
+    }
+}

@@ -1,0 +1,182 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { ApiService } from '../services/api';
+
+describe('ApiService Axios Interceptors & Automatic Token Refresh', () => {
+  let mockAxiosInstance: any;
+  let requestInterceptor: (config: any) => any;
+  let responseErrorInterceptor: (error: any) => Promise<any>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+
+    mockAxiosInstance = {
+      interceptors: {
+        request: {
+          use: vi.fn((fn) => {
+            requestInterceptor = fn;
+          }),
+        },
+        response: {
+          use: vi.fn((_success, errorFn) => {
+            responseErrorInterceptor = errorFn;
+          }),
+        },
+      },
+      request: vi.fn(),
+      post: vi.fn(),
+      get: vi.fn(),
+    };
+  });
+
+  it('attaches in-memory Bearer token to request headers', () => {
+    const service = new ApiService(mockAxiosInstance);
+    service.setToken('memory-access-token-123');
+
+    const config = { headers: {} };
+    const interceptedConfig = requestInterceptor(config);
+
+    expect(interceptedConfig.headers.Authorization).toBe('Bearer memory-access-token-123');
+  });
+
+  it('automatically refreshes token on 401 and retries original request', async () => {
+    const service = new ApiService(mockAxiosInstance);
+    service.setToken('expired-access-token');
+
+    // Mock refresh endpoint returning new token
+    mockAxiosInstance.post.mockResolvedValueOnce({
+      data: {
+        accessToken: 'new-valid-token-456',
+        tokenType: 'Bearer',
+        expiresIn: 900,
+        user: { id: 1, username: 'test' },
+      },
+    });
+
+    // Mock retried original request succeeding
+    mockAxiosInstance.request.mockResolvedValueOnce({
+      data: { id: 10, title: 'Retried Ticket' },
+    });
+
+    const failed401Error = {
+      config: { url: '/tickets/10', headers: {} },
+      response: { status: 401 },
+    };
+
+    const response = await responseErrorInterceptor(failed401Error);
+
+    expect(mockAxiosInstance.post).toHaveBeenCalledWith('/auth/refresh');
+    expect(service.getToken()).toBe('new-valid-token-456');
+    expect(mockAxiosInstance.request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: '/tickets/10',
+        headers: { Authorization: 'Bearer new-valid-token-456' },
+      })
+    );
+    expect(response.data).toEqual({ id: 10, title: 'Retried Ticket' });
+  });
+
+  it('queues multiple concurrent 401 requests into a single refresh call', async () => {
+    const service = new ApiService(mockAxiosInstance);
+    service.setToken('expired-token');
+
+    let resolveRefresh: any;
+    const refreshPromise = new Promise((resolve) => {
+      resolveRefresh = resolve;
+    });
+
+    mockAxiosInstance.post.mockReturnValueOnce(refreshPromise);
+    mockAxiosInstance.request.mockImplementation((config: any) =>
+      Promise.resolve({ data: `success-${config.url}`, config })
+    );
+
+    const error1 = { config: { url: '/tickets/1', headers: {} }, response: { status: 401 } };
+    const error2 = { config: { url: '/tickets/2', headers: {} }, response: { status: 401 } };
+    const error3 = { config: { url: '/tickets/3', headers: {} }, response: { status: 401 } };
+
+    // Trigger 3 concurrent 401 failures
+    const p1 = responseErrorInterceptor(error1);
+    const p2 = responseErrorInterceptor(error2);
+    const p3 = responseErrorInterceptor(error3);
+
+    // Verify only 1 refresh request was dispatched
+    expect(mockAxiosInstance.post).toHaveBeenCalledTimes(1);
+
+    // Complete the single refresh request
+    resolveRefresh({
+      data: {
+        accessToken: 'shared-new-token',
+        tokenType: 'Bearer',
+        expiresIn: 900,
+      },
+    });
+
+    const [res1, res2, res3] = await Promise.all([p1, p2, p3]);
+
+    expect(res1.data).toBe('success-/tickets/1');
+    expect(res2.data).toBe('success-/tickets/2');
+    expect(res3.data).toBe('success-/tickets/3');
+    expect(service.getToken()).toBe('shared-new-token');
+    expect(mockAxiosInstance.post).toHaveBeenCalledTimes(1);
+    expect(mockAxiosInstance.request).toHaveBeenCalledTimes(3);
+  });
+
+  it('prevents infinite retry loops when retried request returns 401 again', async () => {
+    const service = new ApiService(mockAxiosInstance);
+    const authFailureSpy = vi.fn();
+    service.onAuthFailure(authFailureSpy);
+
+    const alreadyRetriedError = {
+      config: { url: '/tickets/10', headers: {}, _retry: true },
+      response: { status: 401 },
+    };
+
+    await expect(responseErrorInterceptor(alreadyRetriedError)).rejects.toThrow();
+
+    // Verify refresh was NOT called again
+    expect(mockAxiosInstance.post).not.toHaveBeenCalled();
+    expect(service.getToken()).toBeNull();
+    expect(authFailureSpy).toHaveBeenCalled();
+  });
+
+  it('does not attempt token refresh when 401 occurs on login or refresh endpoints', async () => {
+    new ApiService(mockAxiosInstance);
+
+    const loginError = {
+      config: { url: '/auth/login', headers: {} },
+      response: { status: 401, data: { message: 'Invalid credentials' } },
+    };
+
+    await expect(responseErrorInterceptor(loginError)).rejects.toThrow(/invalid credentials/i);
+    expect(mockAxiosInstance.post).not.toHaveBeenCalled();
+
+    const refreshError = {
+      config: { url: '/auth/refresh', headers: {} },
+      response: { status: 401, data: { message: 'Refresh token expired' } },
+    };
+
+    await expect(responseErrorInterceptor(refreshError)).rejects.toThrow(/refresh token expired/i);
+    expect(mockAxiosInstance.post).not.toHaveBeenCalled();
+  });
+
+  it('handles refresh failure by clearing state and rejecting queued requests', async () => {
+    const service = new ApiService(mockAxiosInstance);
+    service.setToken('old-token');
+
+    const authFailureSpy = vi.fn();
+    service.onAuthFailure(authFailureSpy);
+
+    mockAxiosInstance.post.mockRejectedValueOnce(new Error('Refresh cookie expired'));
+
+    const error1 = { config: { url: '/tickets/1', headers: {} }, response: { status: 401 } };
+    const error2 = { config: { url: '/tickets/2', headers: {} }, response: { status: 401 } };
+
+    const p1 = responseErrorInterceptor(error1);
+    const p2 = responseErrorInterceptor(error2);
+
+    await expect(p1).rejects.toThrow();
+    await expect(p2).rejects.toThrow();
+
+    expect(service.getToken()).toBeNull();
+    expect(authFailureSpy).toHaveBeenCalled();
+  });
+});
