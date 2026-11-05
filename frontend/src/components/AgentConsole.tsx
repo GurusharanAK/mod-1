@@ -228,7 +228,7 @@ export const AgentConsole: React.FC = () => {
         <div>
           <h1 style={{ fontSize: 'var(--fs-1750)', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-750)' }}>
             <Sparkles color="var(--primary)" size={26} />
-            Support Agent â€¢ AI Triage &amp; Review Console
+            Support Agent &bull; AI Triage &amp; Review Console
           </h1>
           <p style={{ color: 'var(--text-secondary)', margin: 'var(--space-250) 0 0 0', fontSize: 'var(--fs-875)' }}>
             Inspect AI recommendations, adjust confidence-flagged tickets, and route to optimal resolver teams.

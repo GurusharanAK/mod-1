@@ -238,7 +238,7 @@ export const AdminConsole: React.FC = () => {
         <div>
           <h1 style={{ fontSize: 'var(--fs-1750)', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-750)' }}>
             <ShieldAlert color="var(--primary)" size={26} />
-            Administrator Console â€¢ Governance &amp; Security Engine
+            Administrator Console &bull; Governance &amp; Security Engine
           </h1>
           <p style={{ color: 'var(--text-secondary)', margin: 'var(--space-250) 0 0 0', fontSize: 'var(--fs-875)' }}>
             Verify cryptographic hash chains, configure zero-hardcoded dynamic parameters, manage SLA schedules, and inspect DLQ.
@@ -382,7 +382,7 @@ export const AdminConsole: React.FC = () => {
                     {auditResult.isChainValid ? 'HASH CHAIN CRYPTOGRAPHICALLY VALID' : 'HASH CHAIN CORRUPTED / TAMPERED'}
                   </div>
                   <div style={{ fontSize: 'var(--fs-850)', color: 'var(--text-secondary)' }}>
-                    {auditResult.message} â€¢ <b>{auditResult.verifiedEntries}</b> entries verified sequentially with zero discrepancy.
+                    {auditResult.message} &bull; <b>{auditResult.verifiedEntries}</b> entries verified sequentially with zero discrepancy.
                   </div>
                 </div>
               </div>

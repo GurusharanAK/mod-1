@@ -214,7 +214,7 @@ export const ResolverConsole: React.FC = () => {
         <div>
           <h1 style={{ fontSize: 'var(--fs-1750)', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-750)' }}>
             <Wrench color="var(--primary)" size={26} />
-            Resolver Workstation â€¢ Engineering Execution
+            Resolver Workstation &bull; Engineering Execution
           </h1>
           <p style={{ color: 'var(--text-secondary)', margin: 'var(--space-250) 0 0 0', fontSize: 'var(--fs-875)' }}>
             Manage assigned incidents, track SLA countdowns, pause/resume timelines, and link bugs to Jira &amp; Azure DevOps.
@@ -463,7 +463,7 @@ export const ResolverConsole: React.FC = () => {
                   <b>Summary:</b> {ticketDetail.resolutionSummary || 'Resolved by engineering'}
                 </div>
                 <div style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)' }}>
-                  <b>Root Cause:</b> {ticketDetail.rootCauseCategory || 'CODE_DEFECT'} â€¢ <b>Resolved At:</b> {ticketDetail.resolvedAt ? new Date(ticketDetail.resolvedAt).toLocaleString() : 'Just now'}
+                  <b>Root Cause:</b> {ticketDetail.rootCauseCategory || 'CODE_DEFECT'} &bull; <b>Resolved At:</b> {ticketDetail.resolvedAt ? new Date(ticketDetail.resolvedAt).toLocaleString() : 'Just now'}
                 </div>
               </div>
             )}

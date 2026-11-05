@@ -447,7 +447,7 @@ export const RequesterPortal: React.FC = () => {
                     </div>
                     <div style={{ fontWeight: 600, fontSize: 'var(--fs-1000)', color: 'var(--text-primary)' }}>{t.title}</div>
                     <div style={{ fontSize: 'var(--fs-750)', color: 'var(--text-secondary)', marginTop: 'var(--space-250)' }}>
-                      Assigned: {t.assignedTeam || 'Triage Queue'} {t.assignedUserName && `â€¢ ${t.assignedUserName}`}
+                      Assigned: {t.assignedTeam || 'Triage Queue'} {t.assignedUserName && `&bull; ${t.assignedUserName}`}
                     </div>
                   </div>
 
