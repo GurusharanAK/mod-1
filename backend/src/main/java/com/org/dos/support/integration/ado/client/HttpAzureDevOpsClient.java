@@ -2,21 +2,25 @@ package com.org.dos.support.integration.ado.client;
 
 import com.org.dos.support.integration.ado.dto.AdoWorkItemResponse;
 import com.org.dos.support.integration.ado.dto.CreateAdoWorkItemRequest;
+import com.org.dos.support.integration.model.IntegrationLink;
 import com.org.dos.support.ticket.model.Ticket;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
 /**
  * REST client communicating with Azure DevOps Work Item API.
- * Adheres strictly to idempotency key and non-blocking failure rules.
- * Traceability: FR-23, §8.1
+ * Traceability: FR-23, §8.1, P1 §3.4
  */
 @Component
 public class HttpAzureDevOpsClient implements AzureDevOpsClient {
@@ -26,13 +30,24 @@ public class HttpAzureDevOpsClient implements AzureDevOpsClient {
     private final RestClient restClient;
     private final String baseUrl;
     private final boolean mockEnabled;
+    private final String pat;
 
     public HttpAzureDevOpsClient(
             RestClient.Builder restClientBuilder,
+            String baseUrl,
+            boolean mockEnabled) {
+        this(restClientBuilder, baseUrl, mockEnabled, "");
+    }
+
+    @Autowired
+    public HttpAzureDevOpsClient(
+            RestClient.Builder restClientBuilder,
             @Value("${dos.integrations.ado.base-url:http://localhost:8087/ado}") String baseUrl,
-            @Value("${dos.integrations.ado.mock-enabled:true}") boolean mockEnabled) {
+            @Value("${dos.integrations.ado.mock-enabled:true}") boolean mockEnabled,
+            @Value("${dos.integrations.ado.pat:}") String pat) {
         this.baseUrl = baseUrl;
         this.mockEnabled = mockEnabled;
+        this.pat = pat != null ? pat.trim() : "";
         this.restClient = restClientBuilder.baseUrl(baseUrl).build();
     }
 
@@ -59,13 +74,13 @@ public class HttpAzureDevOpsClient implements AzureDevOpsClient {
                     Map.of("op", "add", "path", "/fields/System.Description", "value", ticket.getDescription())
             );
 
-            Map<?, ?> response = restClient.post()
+            RestClient.RequestBodySpec req = restClient.post()
                     .uri("/{project}/_apis/wit/workitems/${type}?api-version=7.0", project, workItemType)
                     .contentType(MediaType.parseMediaType("application/json-patch+json"))
-                    .header("Idempotency-Key", idempotencyKey)
-                    .body(patchDoc)
-                    .retrieve()
-                    .body(Map.class);
+                    .header("Idempotency-Key", idempotencyKey);
+            applyPatAuth(req);
+
+            Map<?, ?> response = req.body(patchDoc).retrieve().body(Map.class);
 
             String id = response != null && response.containsKey("id") ? String.valueOf(response.get("id")) : "50042";
             String key = "ADO-" + id;
@@ -75,6 +90,40 @@ public class HttpAzureDevOpsClient implements AzureDevOpsClient {
         } catch (Exception ex) {
             log.error("Failed to create Azure DevOps work item for ticket [{}]: {}", ticket.getTicketNumber(), ex.getMessage());
             throw new RuntimeException("Azure DevOps API error: " + ex.getMessage(), ex);
+        }
+    }
+
+    @Override
+    public void syncStatus(IntegrationLink link, Ticket ticket) {
+        if (mockEnabled || link == null || ticket == null) {
+            log.debug("Mock/skipped outbound ADO status sync for [{}]",
+                    link != null ? link.getExternalKey() : "null");
+            return;
+        }
+        try {
+            List<Map<String, Object>> patchDoc = List.of(
+                    Map.of("op", "add", "path", "/fields/System.History",
+                            "value", "DOS ticket " + ticket.getTicketNumber() + " status: " + ticket.getStatus().name())
+            );
+            RestClient.RequestBodySpec req = restClient.patch()
+                    .uri("/_apis/wit/workitems/{id}?api-version=7.0", link.getExternalId())
+                    .contentType(MediaType.parseMediaType("application/json-patch+json"));
+            applyPatAuth(req);
+            req.body(patchDoc).retrieve().toBodilessEntity();
+        } catch (Exception ex) {
+            log.warn("Outbound ADO status sync failed for [{}]: {}", link.getExternalKey(), ex.getMessage());
+            throw new RuntimeException("Azure DevOps sync error: " + ex.getMessage(), ex);
+        }
+    }
+
+    private void applyPatAuth(RestClient.RequestBodySpec req) {
+        if (!pat.isBlank()) {
+            if (pat.startsWith("Bearer ") || pat.startsWith("Basic ")) {
+                req.header(HttpHeaders.AUTHORIZATION, pat);
+            } else {
+                String encoded = Base64.getEncoder().encodeToString((":" + pat).getBytes(StandardCharsets.UTF_8));
+                req.header(HttpHeaders.AUTHORIZATION, "Basic " + encoded);
+            }
         }
     }
 }

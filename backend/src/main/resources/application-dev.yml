@@ -6,5 +6,12 @@ logging:
     org.hibernate.SQL: INFO
 
 dos:
+  cors:
+    allowed-origins: http://localhost,http://localhost:80,http://localhost:5173,http://localhost:3000,http://127.0.0.1,http://127.0.0.1:80,http://127.0.0.1:5173
   auth:
     dev-login-enabled: true # FR-42: Dev login enabled in dev profile
+    jwt-secret: c2VjdXJlX2p3dF9zZWNyZXRfa2V5X2Zvcl9kb3Nfc3VwcG9ydF9idWdfcmFpc2luZ19hcHBsaWNhdGlvbl8yMDI2IQ==
+  integrations:
+    assignment:
+      webhook:
+        secret: dos-assignment-webhook-default-secret-2026

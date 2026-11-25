@@ -5,16 +5,19 @@ import com.org.dos.support.auth.model.User;
 import com.org.dos.support.auth.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.core.env.Environment;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Arrays;
 import java.util.Set;
 
 /**
  * Seeds initial users for development and testing environments.
- * Traceability: FR-42
+ * Traceability: FR-42, SEC-02, SEC-04
  */
 @Component
 public class DataSeeder implements CommandLineRunner {
@@ -28,6 +31,7 @@ public class DataSeeder implements CommandLineRunner {
     private final com.org.dos.support.sla.repository.SlaPolicyTargetRepository slaPolicyTargetRepository;
     private final com.org.dos.support.admin.repository.SystemConfigurationRepository systemConfigurationRepository;
     private final PasswordEncoder passwordEncoder;
+    private final Environment environment;
 
     public DataSeeder(
             UserRepository userRepository,
@@ -37,6 +41,20 @@ public class DataSeeder implements CommandLineRunner {
             com.org.dos.support.sla.repository.SlaPolicyTargetRepository slaPolicyTargetRepository,
             com.org.dos.support.admin.repository.SystemConfigurationRepository systemConfigurationRepository,
             PasswordEncoder passwordEncoder) {
+        this(userRepository, departmentRepository, businessCalendarRepository, slaPolicyRepository,
+                slaPolicyTargetRepository, systemConfigurationRepository, passwordEncoder, null);
+    }
+
+    @Autowired
+    public DataSeeder(
+            UserRepository userRepository,
+            com.org.dos.support.triage.repository.DepartmentRepository departmentRepository,
+            com.org.dos.support.sla.repository.BusinessCalendarRepository businessCalendarRepository,
+            com.org.dos.support.sla.repository.SlaPolicyRepository slaPolicyRepository,
+            com.org.dos.support.sla.repository.SlaPolicyTargetRepository slaPolicyTargetRepository,
+            com.org.dos.support.admin.repository.SystemConfigurationRepository systemConfigurationRepository,
+            PasswordEncoder passwordEncoder,
+            @Autowired(required = false) Environment environment) {
         this.userRepository = userRepository;
         this.departmentRepository = departmentRepository;
         this.businessCalendarRepository = businessCalendarRepository;
@@ -44,6 +62,7 @@ public class DataSeeder implements CommandLineRunner {
         this.slaPolicyTargetRepository = slaPolicyTargetRepository;
         this.systemConfigurationRepository = systemConfigurationRepository;
         this.passwordEncoder = passwordEncoder;
+        this.environment = environment;
     }
 
     @Override
@@ -120,12 +139,41 @@ public class DataSeeder implements CommandLineRunner {
     }
 
     private void seedUsers() {
+        boolean isDev = environment != null && Arrays.asList(environment.getActiveProfiles()).contains("dev");
+        if (!isDev) {
+            boolean bootstrapEnabled = environment != null
+                    && Boolean.parseBoolean(environment.getProperty("dos.auth.bootstrap-admin.enabled", "false"));
+            if (bootstrapEnabled) {
+                String username = environment.getProperty("dos.auth.bootstrap-admin.username", "");
+                String password = environment.getProperty("dos.auth.bootstrap-admin.password", "");
+                if (!username.isBlank() && !password.isBlank() && userRepository.count() == 0) {
+                    User bootstrapAdmin = new User(
+                            username.trim(),
+                            passwordEncoder.encode(password),
+                            "ADMIN-001",
+                            "Bootstrap Administrator",
+                            username.trim() + "@dos.local",
+                            "IT Operations",
+                            "HQ",
+                            "System",
+                            null,
+                            Set.of(Role.ROLE_ADMINISTRATOR)
+                    );
+                    userRepository.save(bootstrapAdmin);
+                    log.info("Created single bootstrap administrator account '{}'.", username.trim());
+                }
+            } else {
+                log.info("Non-dev profile active: demo persona user seeding is disabled (SEC-02).");
+            }
+            return;
+        }
+
         if (userRepository.count() > 0) {
             log.info("Users table already populated ({} users found). Skipping user seeding.", userRepository.count());
             return;
         }
 
-        log.info("Seeding initial persona accounts for testing and demonstration...");
+        log.info("Seeding initial persona accounts for development/testing...");
 
         String defaultPasswordHash = passwordEncoder.encode("Password@123");
 
@@ -189,6 +237,6 @@ public class DataSeeder implements CommandLineRunner {
         );
         userRepository.save(admin);
 
-        log.info("Successfully seeded 4 personas: requester, agent, resolver, admin (default password: Password@123)");
+        log.info("Successfully seeded 4 development personas: requester, agent, resolver, admin.");
     }
 }

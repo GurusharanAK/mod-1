@@ -49,6 +49,24 @@ class TicketStateMachineTest {
     private TicketStatusHistoryRepository historyRepository;
 
     @Autowired
+    private com.org.dos.support.triage.repository.TicketAiTriageRepository triageRepository;
+
+    @Autowired
+    private com.org.dos.support.triage.repository.TicketAiOverrideRepository aiOverrideRepository;
+
+    @Autowired
+    private com.org.dos.support.integration.repository.TicketAssignmentHistoryRepository assignmentHistoryRepository;
+
+    @Autowired
+    private com.org.dos.support.attachment.repository.TicketAttachmentRepository attachmentRepository;
+
+    @Autowired
+    private com.org.dos.support.integration.repository.FailedIntegrationRepository failedIntegrationRepository;
+
+    @Autowired
+    private com.org.dos.support.integration.repository.IntegrationLinkRepository linkRepository;
+
+    @Autowired
     private UserRepository userRepository;
 
     @Autowired
@@ -61,6 +79,12 @@ class TicketStateMachineTest {
 
     @BeforeEach
     void setUp() {
+        failedIntegrationRepository.deleteAll();
+        linkRepository.deleteAll();
+        assignmentHistoryRepository.deleteAll();
+        attachmentRepository.deleteAll();
+        aiOverrideRepository.deleteAll();
+        triageRepository.deleteAll();
         historyRepository.deleteAll();
         ticketRepository.deleteAll();
         userRepository.deleteAll();
@@ -110,7 +134,7 @@ class TicketStateMachineTest {
     @Test
     @DisplayName("FR-18: Transition from NEW directly to IN_PROGRESS must be rejected")
     void should_reject_illegal_transition_new_to_in_progress() {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
+        Ticket ticket = saveTicket(TicketStatus.SUBMITTED);
         StatusTransitionRequest req = new StatusTransitionRequest(TicketStatus.IN_PROGRESS, null, null, null, null);
 
         assertThatThrownBy(() -> stateMachineService.transitionTicket(ticket.getId(), req, agentUser))
@@ -123,7 +147,7 @@ class TicketStateMachineTest {
     @DisplayName("FR-18: Transition from CANCELLED (terminal) is always rejected")
     void should_reject_any_transition_from_terminal_status_cancelled() {
         Ticket ticket = saveTicket(TicketStatus.CANCELLED);
-        StatusTransitionRequest req = new StatusTransitionRequest(TicketStatus.NEW, "trying to reopen", null, null, null);
+        StatusTransitionRequest req = new StatusTransitionRequest(TicketStatus.SUBMITTED, "trying to reopen", null, null, null);
 
         assertThatThrownBy(() -> stateMachineService.transitionTicket(ticket.getId(), req, agentUser))
                 .isInstanceOf(BusinessException.class)
@@ -134,11 +158,11 @@ class TicketStateMachineTest {
     @Test
     @DisplayName("FR-18: Valid transition NEW -> TRIAGED by support agent succeeds")
     void should_permit_valid_new_to_triaged_transition() {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
-        StatusTransitionRequest req = new StatusTransitionRequest(TicketStatus.TRIAGED, "AI triage applied", null, null, null);
+        Ticket ticket = saveTicket(TicketStatus.TRIAGE);
+        StatusTransitionRequest req = new StatusTransitionRequest(TicketStatus.CLASSIFIED, "AI triage applied", null, null, null);
 
         TicketResponse result = stateMachineService.transitionTicket(ticket.getId(), req, agentUser);
-        assertThat(result.status()).isEqualTo(TicketStatus.TRIAGED);
+        assertThat(result.status()).isEqualTo(TicketStatus.CLASSIFIED);
     }
 
     // ──────────────────────────────────────────────────────────────────────────────
@@ -263,7 +287,7 @@ class TicketStateMachineTest {
     @Test
     @DisplayName("FR-34: Cancelling without a reason must fail")
     void should_reject_cancellation_without_reason() {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
+        Ticket ticket = saveTicket(TicketStatus.SUBMITTED);
         StatusTransitionRequest req = new StatusTransitionRequest(TicketStatus.CANCELLED, null, null, null, null);
 
         assertThatThrownBy(() -> stateMachineService.transitionTicket(ticket.getId(), req, requesterUser))
@@ -275,7 +299,7 @@ class TicketStateMachineTest {
     @Test
     @DisplayName("FR-34: Cancelling with a valid reason succeeds")
     void should_allow_cancellation_with_reason() {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
+        Ticket ticket = saveTicket(TicketStatus.SUBMITTED);
         StatusTransitionRequest req = new StatusTransitionRequest(TicketStatus.CANCELLED, "Submitted by mistake", null, null, null);
 
         TicketResponse result = stateMachineService.transitionTicket(ticket.getId(), req, requesterUser);
@@ -289,15 +313,15 @@ class TicketStateMachineTest {
     @Test
     @DisplayName("FR-13: Every transition persists an immutable history record")
     void should_persist_status_history_record_on_every_transition() {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
-        StatusTransitionRequest req = new StatusTransitionRequest(TicketStatus.TRIAGED, "Triage completed", null, null, null);
+        Ticket ticket = saveTicket(TicketStatus.TRIAGE);
+        StatusTransitionRequest req = new StatusTransitionRequest(TicketStatus.CLASSIFIED, "Triage completed", null, null, null);
 
         stateMachineService.transitionTicket(ticket.getId(), req, agentUser);
 
         var history = historyRepository.findByTicketIdOrderByCreatedAtAsc(ticket.getId());
         assertThat(history).hasSize(1);
-        assertThat(history.get(0).getFromStatus()).isEqualTo(TicketStatus.NEW);
-        assertThat(history.get(0).getToStatus()).isEqualTo(TicketStatus.TRIAGED);
+        assertThat(history.get(0).getFromStatus()).isEqualTo(TicketStatus.TRIAGE);
+        assertThat(history.get(0).getToStatus()).isEqualTo(TicketStatus.CLASSIFIED);
         assertThat(history.get(0).getActor()).isNotNull();
     }
 
@@ -314,7 +338,7 @@ class TicketStateMachineTest {
                 "other@test.local", "Sales", "Remote", "Lead",
                 "+1-555-0299", Set.of(Role.ROLE_REQUESTER)));
 
-        Ticket ticket = saveTicket(TicketStatus.NEW); // owned by requesterUser
+        Ticket ticket = saveTicket(TicketStatus.SUBMITTED); // owned by requesterUser
         StatusTransitionRequest req = new StatusTransitionRequest(TicketStatus.CANCELLED, "Not mine", null, null, null);
 
         assertThatThrownBy(() -> stateMachineService.transitionTicket(ticket.getId(), req, otherRequester))
@@ -326,10 +350,55 @@ class TicketStateMachineTest {
     @Test
     @DisplayName("FR-41: Administrator can execute any permitted structural transition")
     void should_allow_admin_to_execute_any_permitted_transition() {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
+        Ticket ticket = saveTicket(TicketStatus.SUBMITTED);
         StatusTransitionRequest req = new StatusTransitionRequest(TicketStatus.CANCELLED, "Admin forced cancel", null, null, null);
 
         TicketResponse result = stateMachineService.transitionTicket(ticket.getId(), req, adminUser);
         assertThat(result.status()).isEqualTo(TicketStatus.CANCELLED);
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────────
+    // C-04 / FR-34: Assigned & Same-Department Resolver DUPLICATE / REJECTED Transitions
+    // ──────────────────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("FR-34/FR-41: Assigned or same-department Resolver can transition ASSIGNED/IN_PROGRESS to DUPLICATE and REJECTED")
+    void should_allow_assigned_or_same_dept_resolver_to_mark_duplicate_or_reject() {
+        Ticket assignedTicket = saveTicket(TicketStatus.ASSIGNED);
+        assignedTicket.setAssignedTeam("DevOps");
+        assignedTicket = ticketRepository.save(assignedTicket);
+
+        StatusTransitionRequest dupReq = new StatusTransitionRequest(
+                TicketStatus.DUPLICATE, "Matches existing incident", null, null, "DOS-20261023-0001");
+        TicketResponse dupResult = stateMachineService.transitionTicket(assignedTicket.getId(), dupReq, resolverUser);
+        assertThat(dupResult.status()).isEqualTo(TicketStatus.DUPLICATE);
+        assertThat(dupResult.duplicateOfTicketNumber()).isEqualTo("DOS-20261023-0001");
+
+        Ticket inProgressTicket = saveTicket(TicketStatus.IN_PROGRESS);
+        inProgressTicket.setAssignedUser(resolverUser);
+        inProgressTicket.setAssignedUserName(resolverUser.getFullName());
+        inProgressTicket = ticketRepository.save(inProgressTicket);
+
+        StatusTransitionRequest rejectReq = new StatusTransitionRequest(
+                TicketStatus.REJECTED, "Out of supported scope", null, null, null);
+        TicketResponse rejectResult = stateMachineService.transitionTicket(inProgressTicket.getId(), rejectReq, resolverUser);
+        assertThat(rejectResult.status()).isEqualTo(TicketStatus.REJECTED);
+    }
+
+    @Test
+    @DisplayName("FR-41: Unassigned cross-department Resolver is denied DUPLICATE or REJECTED transitions")
+    void should_reject_cross_department_resolver_marking_duplicate_or_rejected() {
+        Ticket otherDeptTicket = saveTicket(TicketStatus.ASSIGNED);
+        otherDeptTicket.setAssignedTeam("InfoSec");
+        otherDeptTicket = ticketRepository.save(otherDeptTicket);
+
+        StatusTransitionRequest rejectReq = new StatusTransitionRequest(
+                TicketStatus.REJECTED, "Unauthorized cross-dept rejection", null, null, null);
+        final Long ticketId = otherDeptTicket.getId();
+
+        assertThatThrownBy(() -> stateMachineService.transitionTicket(ticketId, rejectReq, resolverUser))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
     }
 }

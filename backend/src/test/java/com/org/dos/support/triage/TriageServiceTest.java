@@ -113,7 +113,7 @@ class TriageServiceTest {
         assertTrue(triage.getConfidenceScore().compareTo(new BigDecimal("0.75")) >= 0);
 
         Ticket updatedTicket = ticketRepository.findById(ticket.getId()).orElseThrow();
-        assertEquals(TicketStatus.TRIAGED, updatedTicket.getStatus());
+        assertEquals(TicketStatus.ASSIGNMENT_PENDING, updatedTicket.getStatus());
         assertNotNull(updatedTicket.getDepartmentId());
         assertNotNull(updatedTicket.getPriority());
     }
@@ -176,16 +176,20 @@ class TriageServiceTest {
                 TicketPriority.P2,
                 "Workstation Hardware",
                 "Display Monitor",
-                "Display issue is blocking employee from presenting in quarterly executive review."
+                "Display issue is blocking employee from presenting in quarterly executive review.",
+                TicketType.INCIDENT
         );
 
         TicketResponse response = triageService.overrideTriage(ticket.getId(), overrideRequest, agent);
 
-        assertEquals(TicketStatus.TRIAGED, response.status());
+        assertEquals(TicketStatus.ASSIGNMENT_PENDING, response.status());
         assertEquals(TicketPriority.P2, response.priority());
+        assertEquals(TicketType.INCIDENT, response.submissionType());
 
         TriageDetailsResponse details = triageService.getTriageDetails(ticket.getId());
-        assertEquals(1, details.overrides().size());
+        assertTrue(details.overrides().size() >= 1);
+        assertTrue(details.overrides().stream().anyMatch(o -> "SUBMISSION_TYPE".equals(o.fieldName())
+                && "INCIDENT".equals(o.newValue())));
         assertEquals("Bob", details.overrides().get(0).overriddenByName());
         assertEquals("Display issue is blocking employee from presenting in quarterly executive review.",
                 details.overrides().get(0).overrideReason());
@@ -212,6 +216,6 @@ class TriageServiceTest {
 
         TicketResponse confirmed = triageService.confirmAiTriage(ticket.getId(), agent);
 
-        assertEquals(TicketStatus.TRIAGED, confirmed.status());
+        assertEquals(TicketStatus.ASSIGNMENT_PENDING, confirmed.status());
     }
 }

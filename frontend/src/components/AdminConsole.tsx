@@ -2,13 +2,23 @@ import React, { useState, useEffect, useCallback } from 'react';
 import type {
   AuditLog,
   AuditVerificationResult,
+  BusinessCalendar,
   SystemConfig,
   Department,
   SlaPolicy,
   CalendarHoliday,
-  FailedIntegration
+  RoutingRule,
+  NotificationRule,
+  DeadLetterJob,
+  FailedIntegration,
+  TicketSummary,
+  TicketDetail
 } from '../types';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { ModalDialog } from './ModalDialog';
+import { TicketHistoryView } from './TicketHistoryView';
+import { TicketAttachmentsView } from './TicketAttachmentsView';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -24,11 +34,17 @@ import {
   Plus,
   Hash,
   X,
-  Layers
+  Layers,
+  UserCheck,
+  Eye,
+  MessageSquare,
+  Lock,
+  Send
 } from 'lucide-react';
 
 export const AdminConsole: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'AUDIT' | 'CONFIGS' | 'DEPTS' | 'SLA' | 'DLQ'>('AUDIT');
+  const { user } = useAuth();
+  const [activeTab, setActiveTab] = useState<'AUDIT' | 'TICKETS' | 'CONFIGS' | 'DEPTS' | 'SLA' | 'DLQ' | 'NOTIFICATIONS'>('AUDIT');
   const [loading, setLoading] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -43,23 +59,48 @@ export const AdminConsole: React.FC = () => {
   const [newConfigValue, setNewConfigValue] = useState('');
   const [configChangeReason, setConfigChangeReason] = useState('');
 
-  // Departments State
+  // Departments & Routing Rules State
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [routingRules, setRoutingRules] = useState<RoutingRule[]>([]);
   const [isAddDeptModalOpen, setIsAddDeptModalOpen] = useState(false);
   const [newDeptCode, setNewDeptCode] = useState('');
   const [newDeptName, setNewDeptName] = useState('');
   const [newDeptDesc, setNewDeptDesc] = useState('');
+  const [ruleName, setRuleName] = useState('');
+  const [ruleCategoryPattern, setRuleCategoryPattern] = useState('');
+  const [ruleKeywordPattern, setRuleKeywordPattern] = useState('');
+  const [ruleTargetDeptId, setRuleTargetDeptId] = useState<number | ''>('');
 
   // SLA & Calendar State
   const [slaPolicies, setSlaPolicies] = useState<SlaPolicy[]>([]);
+  const [calendars, setCalendars] = useState<BusinessCalendar[]>([]);
+  const [selectedCalendarId, setSelectedCalendarId] = useState<number | ''>('');
   const [holidays, setHolidays] = useState<CalendarHoliday[]>([]);
   const [isAddHolidayModalOpen, setIsAddHolidayModalOpen] = useState(false);
   const [holidayDate, setHolidayDate] = useState('');
   const [holidayName, setHolidayName] = useState('');
 
-  // DLQ State
+  // DLQ & Queue Replay State
   const [dlqItems, setDlqItems] = useState<FailedIntegration[]>([]);
+  const [deadLetterJobs, setDeadLetterJobs] = useState<DeadLetterJob[]>([]);
   const [retryingDlqId, setRetryingDlqId] = useState<number | null>(null);
+
+  // Notification Rules State
+  const [notificationRules, setNotificationRules] = useState<NotificationRule[]>([]);
+  const [notifRuleName, setNotifRuleName] = useState('');
+  const [notifEventType, setNotifEventType] = useState('TICKET_SUBMITTED');
+  const [notifChannel, setNotifChannel] = useState('EMAIL');
+  const [notifRecipientSpec, setNotifRecipientSpec] = useState('REQUESTER');
+
+  // Ticket Queue & Ownership State
+  const [adminTickets, setAdminTickets] = useState<TicketSummary[]>([]);
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<string>('ALL');
+  const [ticketKeywordFilter, setTicketKeywordFilter] = useState<string>('');
+  const [selectedAdminTicket, setSelectedAdminTicket] = useState<TicketDetail | null>(null);
+  const [acceptingTicketId, setAcceptingTicketId] = useState<number | null>(null);
+  const [adminCommentText, setAdminCommentText] = useState('');
+  const [adminInternalComment, setAdminInternalComment] = useState(false);
+  const [adminHistoryRefreshTrigger, setAdminHistoryRefreshTrigger] = useState(0);
 
   const loadTabData = useCallback(async () => {
     setLoading(true);
@@ -67,29 +108,53 @@ export const AdminConsole: React.FC = () => {
       if (activeTab === 'AUDIT') {
         const res = await api.getAuditLogs(0, 50);
         setAuditLogs(res.content || []);
+      } else if (activeTab === 'TICKETS') {
+        const res = await api.getTickets({
+          status: ticketStatusFilter !== 'ALL' ? ticketStatusFilter : undefined,
+          keyword: ticketKeywordFilter.trim() || undefined,
+          size: 100,
+        });
+        setAdminTickets(res.content || []);
       } else if (activeTab === 'CONFIGS') {
         const res = await api.getConfigs();
         setConfigs(res || []);
       } else if (activeTab === 'DEPTS') {
-        const res = await api.getDepartments();
-        setDepartments(res || []);
-      } else if (activeTab === 'SLA') {
-        const [policies, hols] = await Promise.all([
-          api.getSlaPolicies().catch(() => [] as SlaPolicy[]),
-          api.getCalendarHolidays(1).catch(() => [] as CalendarHoliday[])
+        const [depts, rules] = await Promise.all([
+          api.getDepartments(),
+          api.getRoutingRules().catch(() => [] as RoutingRule[]),
         ]);
+        setDepartments(depts || []);
+        setRoutingRules(rules || []);
+      } else if (activeTab === 'SLA') {
+        const [policies, cals] = await Promise.all([
+          api.getSlaPolicies().catch(() => [] as SlaPolicy[]),
+          api.getCalendars().catch(() => [] as BusinessCalendar[]),
+        ]);
+        const targetCalId = selectedCalendarId || cals.find(c => c.isDefault)?.id || cals[0]?.id || 1;
+        const hols = await api.getCalendarHolidays(Number(targetCalId)).catch(() => [] as CalendarHoliday[]);
         setSlaPolicies(policies);
+        setCalendars(cals);
+        if (!selectedCalendarId && cals.length > 0) {
+          setSelectedCalendarId(Number(targetCalId));
+        }
         setHolidays(hols);
       } else if (activeTab === 'DLQ') {
-        const res = await api.getFailedIntegrations(0, 50);
+        const [res, queueRes] = await Promise.all([
+          api.getFailedIntegrations(0, 50),
+          api.getDeadLetterJobs(0, 50).catch(() => ({ content: [] as DeadLetterJob[], totalElements: 0 })),
+        ]);
         setDlqItems(res.content || []);
+        setDeadLetterJobs(queueRes.content || []);
+      } else if (activeTab === 'NOTIFICATIONS') {
+        const rules = await api.getNotificationRules().catch(() => [] as NotificationRule[]);
+        setNotificationRules(rules);
       }
     } catch (err: any) {
       setNotification({ type: 'error', message: err.message || 'Failed to load administration data' });
     } finally {
       setLoading(false);
     }
-  }, [activeTab]);
+  }, [activeTab, ticketStatusFilter, ticketKeywordFilter, selectedCalendarId]);
 
   useEffect(() => {
     let active = true;
@@ -98,24 +163,52 @@ export const AdminConsole: React.FC = () => {
         if (activeTab === 'AUDIT') {
           const res = await api.getAuditLogs(0, 50);
           if (active) setAuditLogs(res.content || []);
+        } else if (activeTab === 'TICKETS') {
+          const res = await api.getTickets({
+            status: ticketStatusFilter !== 'ALL' ? ticketStatusFilter : undefined,
+            keyword: ticketKeywordFilter.trim() || undefined,
+            size: 100,
+          });
+          if (active) setAdminTickets(res.content || []);
         } else if (activeTab === 'CONFIGS') {
           const res = await api.getConfigs();
           if (active) setConfigs(res || []);
         } else if (activeTab === 'DEPTS') {
-          const res = await api.getDepartments();
-          if (active) setDepartments(res || []);
-        } else if (activeTab === 'SLA') {
-          const [policies, hols] = await Promise.all([
-            api.getSlaPolicies().catch(() => [] as SlaPolicy[]),
-            api.getCalendarHolidays(1).catch(() => [] as CalendarHoliday[])
+          const [depts, rules] = await Promise.all([
+            api.getDepartments(),
+            api.getRoutingRules().catch(() => [] as RoutingRule[]),
           ]);
           if (active) {
+            setDepartments(depts || []);
+            setRoutingRules(rules || []);
+          }
+        } else if (activeTab === 'SLA') {
+          const [policies, cals] = await Promise.all([
+            api.getSlaPolicies().catch(() => [] as SlaPolicy[]),
+            api.getCalendars().catch(() => [] as BusinessCalendar[]),
+          ]);
+          const targetCalId = selectedCalendarId || cals.find(c => c.isDefault)?.id || cals[0]?.id || 1;
+          const hols = await api.getCalendarHolidays(Number(targetCalId)).catch(() => [] as CalendarHoliday[]);
+          if (active) {
             setSlaPolicies(policies);
+            setCalendars(cals);
+            if (!selectedCalendarId && cals.length > 0) {
+              setSelectedCalendarId(Number(targetCalId));
+            }
             setHolidays(hols);
           }
         } else if (activeTab === 'DLQ') {
-          const res = await api.getFailedIntegrations(0, 50);
-          if (active) setDlqItems(res.content || []);
+          const [res, queueRes] = await Promise.all([
+            api.getFailedIntegrations(0, 50),
+            api.getDeadLetterJobs(0, 50).catch(() => ({ content: [] as DeadLetterJob[], totalElements: 0 })),
+          ]);
+          if (active) {
+            setDlqItems(res.content || []);
+            setDeadLetterJobs(queueRes.content || []);
+          }
+        } else if (activeTab === 'NOTIFICATIONS') {
+          const rules = await api.getNotificationRules().catch(() => [] as NotificationRule[]);
+          if (active) setNotificationRules(rules);
         }
       } catch (err: any) {
         if (active) {
@@ -131,7 +224,7 @@ export const AdminConsole: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [activeTab]);
+  }, [activeTab, ticketStatusFilter, ticketKeywordFilter, selectedCalendarId]);
 
   const handleVerifyChain = async () => {
     setVerifyingAudit(true);
@@ -192,7 +285,8 @@ export const AdminConsole: React.FC = () => {
     if (!holidayDate || !holidayName.trim()) return;
     setLoading(true);
     try {
-      await api.addHoliday(1, holidayDate, holidayName.trim());
+      const targetCalId = Number(selectedCalendarId || calendars.find(c => c.isDefault)?.id || calendars[0]?.id || 1);
+      await api.addHoliday(targetCalId, holidayDate, holidayName.trim());
       setNotification({ type: 'success', message: `Holiday '${holidayName}' added to calendar!` });
       setIsAddHolidayModalOpen(false);
       setHolidayDate('');
@@ -221,20 +315,221 @@ export const AdminConsole: React.FC = () => {
     }
   };
 
+  const handleToggleDepartment = async (dept: Department) => {
+    setLoading(true);
+    try {
+      await api.updateDepartment(dept.id, { isActive: !dept.isActive });
+      setNotification({ type: 'success', message: `Department '${dept.code}' updated.` });
+      await loadTabData();
+    } catch (err: any) {
+      setNotification({ type: 'error', message: err.message || 'Department update failed' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCreateRoutingRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ruleName.trim() || !ruleCategoryPattern.trim() || !ruleTargetDeptId) return;
+    setLoading(true);
+    try {
+      await api.createRoutingRule({
+        ruleName: ruleName.trim(),
+        categoryPattern: ruleCategoryPattern.trim(),
+        keywordPattern: ruleKeywordPattern.trim() || undefined,
+        targetDepartmentId: Number(ruleTargetDeptId),
+      });
+      setRuleName('');
+      setRuleCategoryPattern('');
+      setRuleKeywordPattern('');
+      setNotification({ type: 'success', message: 'Routing rule created.' });
+      await loadTabData();
+    } catch (err: any) {
+      setNotification({ type: 'error', message: err.message || 'Failed to create routing rule' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteRoutingRule = async (id: number) => {
+    setLoading(true);
+    try {
+      await api.deleteRoutingRule(id);
+      await loadTabData();
+    } catch (err: any) {
+      setNotification({ type: 'error', message: err.message || 'Failed to delete routing rule' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteHoliday = async (id: number) => {
+    setLoading(true);
+    try {
+      await api.deleteHoliday(id);
+      setNotification({ type: 'success', message: 'Holiday deleted.' });
+      await loadTabData();
+    } catch (err: any) {
+      setNotification({ type: 'error', message: err.message || 'Failed to delete holiday' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleReplayQueueJob = async (jobId: string) => {
+    setLoading(true);
+    try {
+      await api.replayDeadLetterJob(jobId);
+      setNotification({ type: 'success', message: `Replayed job ${jobId}` });
+      await loadTabData();
+    } catch (err: any) {
+      setNotification({ type: 'error', message: err.message || 'Failed to replay queue job' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCreateNotificationRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!notifRuleName.trim() || !notifEventType.trim() || !notifRecipientSpec.trim()) return;
+    setLoading(true);
+    try {
+      await api.createNotificationRule({
+        ruleName: notifRuleName.trim(),
+        eventType: notifEventType.trim(),
+        channel: notifChannel,
+        recipientSpec: notifRecipientSpec.trim(),
+      });
+      setNotifRuleName('');
+      setNotification({ type: 'success', message: 'Notification rule created.' });
+      await loadTabData();
+    } catch (err: any) {
+      setNotification({ type: 'error', message: err.message || 'Failed to create notification rule' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteNotificationRule = async (id: number) => {
+    setLoading(true);
+    try {
+      await api.deleteNotificationRule(id);
+      await loadTabData();
+    } catch (err: any) {
+      setNotification({ type: 'error', message: err.message || 'Failed to delete notification rule' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const isTicketAcceptableForAdmin = (ticket: TicketSummary): boolean => {
+    if (['ASSIGNMENT_PENDING', 'ASSIGNED', 'REOPENED'].includes(ticket.status)) {
+      return true;
+    }
+    if (ticket.status === 'IN_PROGRESS') {
+      const ownedByYou = Boolean(
+        (ticket.assignedUserId && user?.id && ticket.assignedUserId === user.id)
+        || (!ticket.assignedUserId && ticket.assignedUserName && user?.fullName && ticket.assignedUserName === user.fullName)
+      );
+      return !ownedByYou;
+    }
+    return false;
+  };
+
+  const isTicketOwnedByAdmin = (ticket: TicketSummary): boolean => {
+    if (ticket.assignedUserId && user?.id) {
+      return ticket.assignedUserId === user.id;
+    }
+    if (!ticket.assignedUserId && ticket.assignedUserName && user?.fullName) {
+      return ticket.assignedUserName === user.fullName;
+    }
+    return false;
+  };
+
+  const handleOpenAdminTicketModal = async (ticket: TicketSummary) => {
+    setLoading(true);
+    try {
+      const detail = await api.getTicketDetail(ticket.id);
+      setSelectedAdminTicket(detail);
+      setAdminHistoryRefreshTrigger(prev => prev + 1);
+    } catch (err: any) {
+      setNotification({ type: 'error', message: err?.message || 'Failed to load ticket details' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAdminAcceptTicket = async (ticket: TicketSummary) => {
+    setAcceptingTicketId(ticket.id);
+    try {
+      const updated = await api.acceptTicket(ticket.id, ticket.version);
+      setAdminTickets(prev => prev.map(t => (t.id === updated.id ? updated : t)));
+      if (selectedAdminTicket?.id === updated.id) {
+        setSelectedAdminTicket(updated);
+      }
+      setAdminHistoryRefreshTrigger(prev => prev + 1);
+      setNotification({ type: 'success', message: `Ownership accepted for ${updated.ticketNumber}` });
+      await loadTabData();
+    } catch (err: any) {
+      const status = err?.status ?? err?.response?.status;
+      if (status === 409) {
+        setNotification({
+          type: 'error',
+          message: err?.message || 'Ticket was modified or accepted concurrently. Refreshing queue...',
+        });
+        await loadTabData();
+        if (selectedAdminTicket?.id === ticket.id) {
+          const fresh = await api.getTicketDetail(ticket.id).catch(() => null);
+          if (fresh) setSelectedAdminTicket(fresh);
+        }
+      } else {
+        setNotification({ type: 'error', message: err?.message || 'Failed to accept ticket ownership' });
+      }
+    } finally {
+      setAcceptingTicketId(null);
+    }
+  };
+
+  const handleAdminAddComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAdminTicket || !adminCommentText.trim()) return;
+    setLoading(true);
+    try {
+      await api.addComment(selectedAdminTicket.id, adminCommentText.trim(), adminInternalComment);
+      setAdminCommentText('');
+      const refreshed = await api.getTicketDetail(selectedAdminTicket.id);
+      setSelectedAdminTicket(refreshed);
+      setNotification({ type: 'success', message: 'Comment added to ticket.' });
+    } catch (err: any) {
+      setNotification({ type: 'error', message: err?.message || 'Failed to post comment' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div style={{ maxWidth: 1400, margin: 'var(--space-2000) auto', padding: '0 var(--space-1500)' }}>
       {/* Notifications */}
       {notification && (
-        <div className={`notice notice-${notification.type === 'success' ? 'success' : 'error'}`} role="status">
+        <div
+          className={`notice notice-${notification.type === 'success' ? 'success' : 'error'}`}
+          role={notification.type === 'error' ? 'alert' : 'status'}
+        >
           <span>{notification.message}</span>
-          <button onClick={() => setNotification(null)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>
-            <X size={18} />
+          <button
+            type="button"
+            onClick={() => setNotification(null)}
+            aria-label="Dismiss notification"
+            className="icon-btn-hit"
+            style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}
+          >
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
       )}
 
       {/* Header bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-1500)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-1000)', marginBottom: 'var(--space-1500)' }}>
         <div>
           <h1 style={{ fontSize: 'var(--fs-1750)', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-750)' }}>
             <ShieldAlert color="var(--primary)" size={26} />
@@ -275,6 +570,15 @@ export const AdminConsole: React.FC = () => {
 
         <button
           type="button"
+          onClick={() => setActiveTab('TICKETS')}
+          aria-pressed={activeTab === 'TICKETS'}
+          className={`tab-btn${activeTab === 'TICKETS' ? ' is-active' : ''}`}
+        >
+          <Layers size={16} /> Ticket Queue &amp; Ownership
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('CONFIGS')}
           aria-pressed={activeTab === 'CONFIGS'}
           className={`tab-btn${activeTab === 'CONFIGS' ? ' is-active' : ''}`}
@@ -307,6 +611,15 @@ export const AdminConsole: React.FC = () => {
           className={`tab-btn${activeTab === 'DLQ' ? ' is-active' : ''}`}
         >
           <AlertTriangle size={16} /> Dead-Letter Queue (DLQ)
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('NOTIFICATIONS')}
+          aria-pressed={activeTab === 'NOTIFICATIONS'}
+          className={`tab-btn${activeTab === 'NOTIFICATIONS' ? ' is-active' : ''}`}
+        >
+          <Sliders size={16} /> Notification Rules
         </button>
       </div>
 
@@ -398,13 +711,13 @@ export const AdminConsole: React.FC = () => {
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-812)' }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border-subtle)', textAlign: 'left', color: 'var(--text-muted)' }}>
-                    <th style={{ padding: 'var(--space-750)' }}>Seq ID</th>
-                    <th style={{ padding: 'var(--space-750)' }}>Timestamp</th>
-                    <th style={{ padding: 'var(--space-750)' }}>Action</th>
-                    <th style={{ padding: 'var(--space-750)' }}>Entity</th>
-                    <th style={{ padding: 'var(--space-750)' }}>Actor</th>
-                    <th style={{ padding: 'var(--space-750)' }}>SHA-256 Current Hash</th>
-                    <th style={{ padding: 'var(--space-750)' }}>Previous Hash</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>Seq ID</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>Timestamp</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>Action</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>Entity</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>Actor</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>SHA-256 Current Hash</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>Previous Hash</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -453,12 +766,12 @@ export const AdminConsole: React.FC = () => {
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-850)' }}>
               <thead>
                 <tr style={{ borderBottom: '1px solid var(--border-subtle)', textAlign: 'left', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: 'var(--space-750)' }}>Key</th>
-                  <th style={{ padding: 'var(--space-750)' }}>Value</th>
-                  <th style={{ padding: 'var(--space-750)' }}>Type</th>
-                  <th style={{ padding: 'var(--space-750)' }}>Description</th>
-                  <th style={{ padding: 'var(--space-750)' }}>Last Modified</th>
-                  <th style={{ padding: 'var(--space-750)' }}>Action</th>
+                  <th scope="col" style={{ padding: 'var(--space-750)' }}>Key</th>
+                  <th scope="col" style={{ padding: 'var(--space-750)' }}>Value</th>
+                  <th scope="col" style={{ padding: 'var(--space-750)' }}>Type</th>
+                  <th scope="col" style={{ padding: 'var(--space-750)' }}>Description</th>
+                  <th scope="col" style={{ padding: 'var(--space-750)' }}>Last Modified</th>
+                  <th scope="col" style={{ padding: 'var(--space-750)' }}>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -533,14 +846,47 @@ export const AdminConsole: React.FC = () => {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontWeight: 700, color: 'var(--primary)' }}>{dept.code}</span>
-                  <span className={`badge ${dept.isActive ? 'badge-success' : 'badge-secondary'}`}>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleDepartment(dept)}
+                    className={`badge ${dept.isActive ? 'badge-success' : 'badge-secondary'}`}
+                    style={{ border: 'none', cursor: 'pointer' }}
+                    title="Click to toggle department active status"
+                  >
                     {dept.isActive ? 'ACTIVE' : 'INACTIVE'}
-                  </span>
+                  </button>
                 </div>
                 <div style={{ fontWeight: 600, fontSize: 'var(--fs-1000)', color: 'var(--text-primary)' }}>{dept.name}</div>
                 <div style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)' }}>{dept.description || 'No description provided'}</div>
               </div>
             ))}
+          </div>
+
+          {/* Dynamic Routing Rules (P1 §3.5) */}
+          <div style={{ marginTop: 'var(--space-1750)', paddingTop: 'var(--space-1250)', borderTop: '1px solid var(--border-subtle)' }}>
+            <h3 style={{ fontSize: 'var(--fs-1100)', fontWeight: 700, margin: '0 0 var(--space-750) 0' }}>Dynamic Routing Rules</h3>
+            <form onSubmit={handleCreateRoutingRule} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--space-500)', marginBottom: 'var(--space-1000)' }}>
+              <input aria-label="Routing Rule Name" className="input" placeholder="Rule Name" value={ruleName} onChange={(e) => setRuleName(e.target.value)} required />
+              <input aria-label="Category Pattern" className="input" placeholder="Category Pattern" value={ruleCategoryPattern} onChange={(e) => setRuleCategoryPattern(e.target.value)} required />
+              <input aria-label="Routing Keywords" className="input" placeholder="Keywords (optional)" value={ruleKeywordPattern} onChange={(e) => setRuleKeywordPattern(e.target.value)} />
+              <select aria-label="Target Resolver Department" className="input" value={ruleTargetDeptId} onChange={(e) => setRuleTargetDeptId(e.target.value ? Number(e.target.value) : '')} required>
+                <option value="">Target Dept...</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+              <button type="submit" disabled={loading} className="btn btn-primary btn-sm">Add Rule</button>
+            </form>
+            {routingRules.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-400)' }}>
+                {routingRules.map((r) => (
+                  <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--space-600) var(--space-850)', background: 'var(--bg-primary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-812)' }}>
+                    <span><b>{r.ruleName}</b> &bull; {r.categoryPattern} {r.keywordPattern ? `(${r.keywordPattern})` : ''} &rarr; <b>{r.targetDepartmentCode}</b></span>
+                    <button type="button" onClick={() => handleDeleteRoutingRule(r.id)} className="btn btn-secondary btn-sm">Delete</button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -574,15 +920,32 @@ export const AdminConsole: React.FC = () => {
 
           {/* Calendar Holidays */}
           <div className="card" style={{ padding: 'var(--space-1500)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-1000)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)', marginBottom: 'var(--space-1000)' }}>
               <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: 0 }}>Company Holidays</h2>
-              <button
-                onClick={() => setIsAddHolidayModalOpen(true)}
-                className="btn btn-secondary"
-                style={{ fontSize: 'var(--fs-800)', display: 'flex', alignItems: 'center', gap: 'var(--space-300)' }}
-              >
-                <Plus size={14} /> Add Holiday
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
+                {calendars.length > 0 && (
+                  <select
+                    aria-label="Select business calendar"
+                    className="input"
+                    style={{ width: 220 }}
+                    value={selectedCalendarId || calendars.find(c => c.isDefault)?.id || calendars[0]?.id || ''}
+                    onChange={(e) => setSelectedCalendarId(Number(e.target.value))}
+                  >
+                    {calendars.map(c => (
+                      <option key={c.id} value={c.id}>
+                        {c.calendarName} ({c.timezone})
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  onClick={() => setIsAddHolidayModalOpen(true)}
+                  className="btn btn-secondary"
+                  style={{ fontSize: 'var(--fs-800)', display: 'flex', alignItems: 'center', gap: 'var(--space-300)' }}
+                >
+                  <Plus size={14} /> Add Holiday
+                </button>
+              </div>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)', maxHeight: 300, overflowY: 'auto' }}>
               {holidays.length === 0 ? (
@@ -602,11 +965,19 @@ export const AdminConsole: React.FC = () => {
                     }}
                   >
                     <span style={{ fontWeight: 600, fontSize: 'var(--fs-850)' }}>{h.holidayName}</span>
-                    <span style={{ fontSize: 'var(--fs-812)', color: 'var(--primary)', fontWeight: 600 }}>{h.holidayDate}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
+                      <span style={{ fontSize: 'var(--fs-812)', color: 'var(--primary)', fontWeight: 600 }}>{h.holidayDate}</span>
+                      <button type="button" onClick={() => handleDeleteHoliday(h.id)} className="btn btn-secondary btn-sm">Delete</button>
+                    </div>
                   </div>
                 ))
               )}
             </div>
+            {calendars.length > 0 && (
+              <div style={{ marginTop: 'var(--space-1000)', paddingTop: 'var(--space-750)', borderTop: '1px solid var(--border-subtle)', fontSize: 'var(--fs-812)', color: 'var(--text-secondary)' }}>
+                <b>Calendars:</b> {calendars.map(c => `${c.calendarName} (${c.timezone} ${c.workStartTime}-${c.workEndTime})`).join(' | ')}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -634,13 +1005,13 @@ export const AdminConsole: React.FC = () => {
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-850)' }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border-subtle)', textAlign: 'left', color: 'var(--text-muted)' }}>
-                    <th style={{ padding: 'var(--space-750)' }}>Ticket</th>
-                    <th style={{ padding: 'var(--space-750)' }}>System</th>
-                    <th style={{ padding: 'var(--space-750)' }}>Operation</th>
-                    <th style={{ padding: 'var(--space-750)' }}>Attempts</th>
-                    <th style={{ padding: 'var(--space-750)' }}>Error Reason</th>
-                    <th style={{ padding: 'var(--space-750)' }}>Status</th>
-                    <th style={{ padding: 'var(--space-750)' }}>Action</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>Ticket</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>System</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>Operation</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>Attempts</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>Error Reason</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>Status</th>
+                    <th scope="col" style={{ padding: 'var(--space-750)' }}>Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -679,17 +1050,68 @@ export const AdminConsole: React.FC = () => {
               </table>
             </div>
           )}
+
+          {deadLetterJobs.length > 0 && (
+            <div style={{ marginTop: 'var(--space-1500)', paddingTop: 'var(--space-1250)', borderTop: '1px solid var(--border-subtle)' }}>
+              <h3 style={{ fontSize: 'var(--fs-1100)', fontWeight: 700, margin: '0 0 var(--space-750) 0' }}>Queue Backup Dead-Letter Jobs</h3>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)' }}>
+                {deadLetterJobs.map((job) => (
+                  <div key={job.jobId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--space-600) var(--space-850)', background: 'var(--bg-primary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-812)' }}>
+                    <div>
+                      <b>{job.jobId}</b> ({job.queueName}) &bull; retries {job.retryCount}/{job.maxRetries}
+                      {job.errorMessage && <div style={{ color: 'var(--danger-text)' }}>{job.errorMessage}</div>}
+                    </div>
+                    <button type="button" onClick={() => handleReplayQueueJob(job.jobId)} className="btn btn-secondary btn-sm">
+                      Replay Job
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 6: Notification Rules */}
+      {activeTab === 'NOTIFICATIONS' && (
+        <div className="card" style={{ padding: 'var(--space-1500)' }}>
+          <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-1000) 0' }}>Notification Delivery Rules</h2>
+          <form onSubmit={handleCreateNotificationRule} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--space-500)', marginBottom: 'var(--space-1250)' }}>
+            <input aria-label="Notification Rule Name" className="input" placeholder="Rule Name" value={notifRuleName} onChange={(e) => setNotifRuleName(e.target.value)} required />
+            <input aria-label="Notification Event Type" className="input" placeholder="Event Type (e.g. SLA_BREACH)" value={notifEventType} onChange={(e) => setNotifEventType(e.target.value)} required />
+            <select aria-label="Notification Channel" className="input" value={notifChannel} onChange={(e) => setNotifChannel(e.target.value)}>
+              <option value="EMAIL">EMAIL</option>
+              <option value="WEBHOOK">WEBHOOK</option>
+            </select>
+            <input aria-label="Notification Recipient Specification" className="input" placeholder="Recipient (REQUESTER / ASSIGNEE / ADMINS / email / URL)" value={notifRecipientSpec} onChange={(e) => setNotifRecipientSpec(e.target.value)} required />
+            <button type="submit" disabled={loading} className="btn btn-primary btn-sm">Add Rule</button>
+          </form>
+          {notificationRules.length === 0 ? (
+            <div style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-850)' }}>Using built-in requester/assignee default notification routing.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)' }}>
+              {notificationRules.map((r) => (
+                <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--space-750) var(--space-1000)', background: 'var(--bg-primary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-850)' }}>
+                  <div>
+                    <b>{r.ruleName}</b> &bull; <span className="badge badge-info">{r.channel}</span> &bull; {r.eventType} &rarr; <code>{r.recipientSpec}</code>
+                  </div>
+                  <button type="button" onClick={() => handleDeleteNotificationRule(r.id)} className="btn btn-secondary btn-sm">Delete</button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
       {/* Edit Config Modal */}
-      {editingConfig && (
-        <div className="modal-overlay">
-          <div className="card" style={{ width: '100%', maxWidth: 520, padding: 'var(--space-1750)' }}>
-            <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-500) 0', display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
-              <Edit2 size={18} color="var(--primary)" />
-              Update Parameter: {editingConfig.configKey}
-            </h2>
+      <ModalDialog
+        isOpen={Boolean(editingConfig)}
+        onClose={() => setEditingConfig(null)}
+        title={editingConfig ? `Update Parameter: ${editingConfig.configKey}` : 'Update Parameter'}
+        maxWidth="520px"
+      >
+        {editingConfig && (
+          <div>
             <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', marginBottom: 'var(--space-1250)' }}>
               Updates apply instantly, invalidate Redis cache, and append to the cryptographic audit trail.
             </p>
@@ -718,7 +1140,7 @@ export const AdminConsole: React.FC = () => {
                 />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   onClick={() => setEditingConfig(null)}
@@ -736,119 +1158,338 @@ export const AdminConsole: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </ModalDialog>
 
       {/* Add Department Modal */}
-      {isAddDeptModalOpen && (
-        <div className="modal-overlay">
-          <div className="card" style={{ width: '100%', maxWidth: 480, padding: 'var(--space-1750)' }}>
-            <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-500) 0', display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
-              <Building2 size={20} color="var(--primary)" /> Register Resolver Department
-            </h2>
-            <form onSubmit={handleCreateDept} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)', marginTop: 'var(--space-1000)' }}>
-              <div>
-                <label htmlFor="adminconsole-field-3" className="form-label">Department Code *</label>
-                <input id="adminconsole-field-3"
-                  type="text"
-                  className="input"
-                  placeholder="e.g. SRE"
-                  value={newDeptCode}
-                  onChange={(e) => setNewDeptCode(e.target.value.toUpperCase())}
-                  required
-                />
-              </div>
-              <div>
-                <label htmlFor="adminconsole-field-4" className="form-label">Department Name *</label>
-                <input id="adminconsole-field-4"
-                  type="text"
-                  className="input"
-                  placeholder="e.g. Site Reliability Engineering"
-                  value={newDeptName}
-                  onChange={(e) => setNewDeptName(e.target.value)}
-                  required
-                />
-              </div>
-              <div>
-                <label htmlFor="adminconsole-field-5" className="form-label">Description</label>
-                <textarea id="adminconsole-field-5"
-                  className="input"
-                  rows={2}
-                  placeholder="Responsibilities..."
-                  value={newDeptDesc}
-                  onChange={(e) => setNewDeptDesc(e.target.value)}
-                />
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsAddDeptModalOpen(false)}
-                  className="btn btn-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="btn btn-primary"
-                >
-                  Create Department
-                </button>
-              </div>
-            </form>
+      <ModalDialog
+        isOpen={isAddDeptModalOpen}
+        onClose={() => setIsAddDeptModalOpen(false)}
+        title="Register Resolver Department"
+        maxWidth="480px"
+      >
+        <form onSubmit={handleCreateDept} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)', marginTop: 'var(--space-500)' }}>
+          <div>
+            <label htmlFor="adminconsole-field-3" className="form-label">Department Code *</label>
+            <input id="adminconsole-field-3"
+              type="text"
+              className="input"
+              placeholder="e.g. SRE"
+              value={newDeptCode}
+              onChange={(e) => setNewDeptCode(e.target.value.toUpperCase())}
+              required
+            />
+          </div>
+          <div>
+            <label htmlFor="adminconsole-field-4" className="form-label">Department Name *</label>
+            <input id="adminconsole-field-4"
+              type="text"
+              className="input"
+              placeholder="e.g. Site Reliability Engineering"
+              value={newDeptName}
+              onChange={(e) => setNewDeptName(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label htmlFor="adminconsole-field-5" className="form-label">Description</label>
+            <textarea id="adminconsole-field-5"
+              className="input"
+              rows={2}
+              placeholder="Responsibilities..."
+              value={newDeptDesc}
+              onChange={(e) => setNewDeptDesc(e.target.value)}
+            />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setIsAddDeptModalOpen(false)}
+              className="btn btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="btn btn-primary"
+            >
+              Create Department
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Add Holiday Modal */}
+      <ModalDialog
+        isOpen={isAddHolidayModalOpen}
+        onClose={() => setIsAddHolidayModalOpen(false)}
+        title="Add Company Holiday"
+        maxWidth="450px"
+      >
+        <form onSubmit={handleAddHoliday} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)', marginTop: 'var(--space-500)' }}>
+          <div>
+            <label htmlFor="adminconsole-field-6" className="form-label">Holiday Date (YYYY-MM-DD) *</label>
+            <input id="adminconsole-field-6"
+              type="date"
+              className="input"
+              value={holidayDate}
+              onChange={(e) => setHolidayDate(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label htmlFor="adminconsole-field-7" className="form-label">Holiday Name *</label>
+            <input id="adminconsole-field-7"
+              type="text"
+              className="input"
+              placeholder="e.g. New Year's Day"
+              value={holidayName}
+              onChange={(e) => setHolidayName(e.target.value)}
+              required
+            />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setIsAddHolidayModalOpen(false)}
+              className="btn btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="btn btn-primary"
+            >
+              Add Holiday
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* TAB: Ticket Queue & Ownership */}
+      {activeTab === 'TICKETS' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1500)' }}>
+          <div className="card" style={{ padding: 'var(--space-1250)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-1000)' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 'var(--fs-1150)', fontWeight: 700 }}>Global Ticket Queue &amp; Ownership</h2>
+              <p style={{ margin: 'var(--space-250) 0 0 0', fontSize: 'var(--fs-850)', color: 'var(--text-secondary)' }}>
+                Inspect cross-department tickets and explicitly accept ownership to initiate investigation.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: 'var(--space-600)', flexWrap: 'wrap', alignItems: 'center' }}>
+              <select
+                aria-label="Filter tickets by status"
+                className="input"
+                style={{ width: 200 }}
+                value={ticketStatusFilter}
+                onChange={(e) => setTicketStatusFilter(e.target.value)}
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="ASSIGNMENT_PENDING">Assignment Pending</option>
+                <option value="ASSIGNED">Assigned</option>
+                <option value="REOPENED">Reopened</option>
+                <option value="IN_PROGRESS">In Progress</option>
+                <option value="PENDING_REQUESTER">Pending Requester</option>
+                <option value="MANUAL_TRIAGE">Manual Triage</option>
+                <option value="RESOLVED">Resolved</option>
+                <option value="CLOSED">Closed</option>
+              </select>
+              <input
+                type="text"
+                aria-label="Filter tickets by keyword"
+                className="input"
+                style={{ width: 240 }}
+                placeholder="Search ticket # or title..."
+                value={ticketKeywordFilter}
+                onChange={(e) => setTicketKeywordFilter(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="card table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Ticket #</th>
+                  <th scope="col">Title</th>
+                  <th scope="col">Dept / Team</th>
+                  <th scope="col">Priority</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Ownership</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {adminTickets.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-1500)' }}>
+                      No tickets match the current filters.
+                    </td>
+                  </tr>
+                ) : (
+                  adminTickets.map(ticket => {
+                    const ownedByYou = isTicketOwnedByAdmin(ticket);
+                    const acceptable = isTicketAcceptableForAdmin(ticket);
+                    return (
+                      <tr key={ticket.id}>
+                        <td style={{ fontWeight: 700, color: 'var(--primary)', whiteSpace: 'nowrap' }}>{ticket.ticketNumber}</td>
+                        <td style={{ maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ticket.title}</td>
+                        <td>{ticket.assignedTeam || '-'}</td>
+                        <td>
+                          <span className={`badge badge-${ticket.priority?.toLowerCase() || 'p3'}`}>{ticket.priority || 'P3'}</span>
+                        </td>
+                        <td>
+                          <span className="badge badge-secondary">{ticket.status}</span>
+                        </td>
+                        <td>
+                          {ownedByYou ? (
+                            <span className="badge badge-success">Owned by You</span>
+                          ) : ticket.assignedUserName ? (
+                            <span className="badge badge-info">Assigned: {ticket.assignedUserName}</span>
+                          ) : (
+                            <span className="badge badge-warning">Unassigned</span>
+                          )}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 'var(--space-400)', flexWrap: 'wrap' }}>
+                            {acceptable && (
+                              <button
+                                type="button"
+                                onClick={() => handleAdminAcceptTicket(ticket)}
+                                disabled={acceptingTicketId === ticket.id}
+                                className="btn btn-primary btn-sm"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-250)' }}
+                              >
+                                <UserCheck size={13} aria-hidden="true" /> Accept Ticket
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleOpenAdminTicketModal(ticket)}
+                              className="btn btn-secondary btn-sm"
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-250)' }}
+                            >
+                              <Eye size={13} aria-hidden="true" /> View / Manage
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
 
-      {/* Add Holiday Modal */}
-      {isAddHolidayModalOpen && (
-        <div className="modal-overlay">
-          <div className="card" style={{ width: '100%', maxWidth: 450, padding: 'var(--space-1750)' }}>
-            <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-500) 0', display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
-              <Calendar size={20} color="var(--primary)" /> Add Company Holiday
-            </h2>
-            <form onSubmit={handleAddHoliday} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)', marginTop: 'var(--space-1000)' }}>
-              <div>
-                <label htmlFor="adminconsole-field-6" className="form-label">Holiday Date (YYYY-MM-DD) *</label>
-                <input id="adminconsole-field-6"
-                  type="date"
-                  className="input"
-                  value={holidayDate}
-                  onChange={(e) => setHolidayDate(e.target.value)}
-                  required
-                />
+      {/* Ticket Detail & Ownership Modal */}
+      <ModalDialog
+        isOpen={Boolean(selectedAdminTicket)}
+        onClose={() => setSelectedAdminTicket(null)}
+        title={selectedAdminTicket ? `${selectedAdminTicket.ticketNumber} — ${selectedAdminTicket.title}` : 'Ticket Details'}
+        maxWidth="780px"
+      >
+        {selectedAdminTicket && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1250)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-600)' }}>
+              <div style={{ display: 'flex', gap: 'var(--space-400)', flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="badge badge-info">{selectedAdminTicket.submissionType}</span>
+                <span className={`badge badge-${selectedAdminTicket.priority?.toLowerCase() || 'p3'}`}>{selectedAdminTicket.priority}</span>
+                <span className="badge badge-secondary">{selectedAdminTicket.status}</span>
+                {isTicketOwnedByAdmin(selectedAdminTicket) ? (
+                  <span className="badge badge-success">Owned by You</span>
+                ) : selectedAdminTicket.assignedUserName ? (
+                  <span className="badge badge-info">Assigned: {selectedAdminTicket.assignedUserName}</span>
+                ) : (
+                  <span className="badge badge-warning">Unassigned</span>
+                )}
               </div>
-              <div>
-                <label htmlFor="adminconsole-field-7" className="form-label">Holiday Name *</label>
-                <input id="adminconsole-field-7"
-                  type="text"
-                  className="input"
-                  placeholder="e.g. New Year's Day"
-                  value={holidayName}
-                  onChange={(e) => setHolidayName(e.target.value)}
-                  required
-                />
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)' }}>
+              {isTicketAcceptableForAdmin(selectedAdminTicket) && (
                 <button
                   type="button"
-                  onClick={() => setIsAddHolidayModalOpen(false)}
-                  className="btn btn-secondary"
+                  onClick={() => handleAdminAcceptTicket(selectedAdminTicket)}
+                  disabled={acceptingTicketId === selectedAdminTicket.id}
+                  className="btn btn-primary btn-sm"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-300)' }}
                 >
-                  Cancel
+                  <UserCheck size={14} aria-hidden="true" /> Accept Ticket
                 </button>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="btn btn-primary"
-                >
-                  Add Holiday
-                </button>
+              )}
+            </div>
+
+            <div style={{ fontSize: 'var(--fs-875)', color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
+              {selectedAdminTicket.description}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--space-600)', padding: 'var(--space-750)', background: 'var(--bg-primary)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-812)' }}>
+              <div><div style={{ color: 'var(--text-muted)' }}>Department / Team</div><b>{selectedAdminTicket.assignedTeam || 'Unassigned'}</b></div>
+              <div><div style={{ color: 'var(--text-muted)' }}>Category</div><b>{selectedAdminTicket.category || '-'}</b></div>
+              <div><div style={{ color: 'var(--text-muted)' }}>Requester</div><b>{selectedAdminTicket.requesterName}</b></div>
+              <div><div style={{ color: 'var(--text-muted)' }}>First Response</div><b>{selectedAdminTicket.firstRespondedAt ? new Date(selectedAdminTicket.firstRespondedAt).toLocaleString() : 'Pending'}</b></div>
+            </div>
+
+            <TicketAttachmentsView attachments={selectedAdminTicket.attachments} ticketNumber={selectedAdminTicket.ticketNumber} />
+
+            <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 'var(--space-1000)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-400)', marginBottom: 'var(--space-600)', fontWeight: 700, fontSize: 'var(--fs-900)' }}>
+                <MessageSquare size={16} color="var(--primary)" /> Comments &amp; Internal Notes
               </div>
-            </form>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)', maxHeight: 180, overflowY: 'auto', marginBottom: 'var(--space-750)' }}>
+                {selectedAdminTicket.comments && selectedAdminTicket.comments.length > 0 ? (
+                  selectedAdminTicket.comments.map(c => (
+                    <div
+                      key={c.id}
+                      style={{
+                        padding: 'var(--space-600) var(--space-750)',
+                        borderRadius: 'var(--radius-md)',
+                        background: c.isInternal ? 'var(--warning-bg)' : 'var(--bg-primary)',
+                        border: `1px solid ${c.isInternal ? 'var(--warning-border)' : 'var(--border-subtle)'}`,
+                        fontSize: 'var(--fs-812)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 'var(--space-200)', fontWeight: 600 }}>
+                        <span>{c.authorName} {c.isInternal && <span style={{ color: 'var(--warning-strong)' }}><Lock size={10} /> Internal</span>}</span>
+                        <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>{new Date(c.createdAt).toLocaleString()}</span>
+                      </div>
+                      <div>{c.commentText}</div>
+                    </div>
+                  ))
+                ) : (
+                  <div style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-812)' }}>No comments recorded yet.</div>
+                )}
+              </div>
+              <form onSubmit={handleAdminAddComment} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)' }}>
+                <textarea
+                  aria-label="Add admin comment"
+                  className="input"
+                  rows={2}
+                  placeholder="Add an operational update or internal note..."
+                  value={adminCommentText}
+                  onChange={(e) => setAdminCommentText(e.target.value)}
+                />
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-350)', fontSize: 'var(--fs-812)', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={adminInternalComment}
+                      onChange={(e) => setAdminInternalComment(e.target.checked)}
+                    />
+                    Internal note (hidden from requester)
+                  </label>
+                  <button type="submit" disabled={loading || !adminCommentText.trim()} className="btn btn-primary btn-sm" style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-300)' }}>
+                    <Send size={13} aria-hidden="true" /> Post Comment
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <TicketHistoryView ticketId={selectedAdminTicket.id} refreshTrigger={adminHistoryRefreshTrigger} />
           </div>
-        </div>
-      )}
+        )}
+      </ModalDialog>
     </div>
   );
 };

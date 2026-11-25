@@ -2,6 +2,8 @@ package com.org.dos.support.triage.client;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.org.dos.support.common.error.BusinessException;
+import com.org.dos.support.common.error.ErrorCode;
 import com.org.dos.support.ticket.model.Ticket;
 import com.org.dos.support.triage.dto.TriageClassificationResult;
 import com.org.dos.support.triage.model.Department;
@@ -9,8 +11,10 @@ import com.org.dos.support.triage.safety.PromptSanitizer;
 import com.org.dos.support.triage.safety.TriageOutputValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -18,14 +22,15 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
 /**
  * Anthropic Claude API triage client.
- * Calls Claude with defense-in-depth prompt boundaries, and falls back to LocalFallbackTriageClient
- * when API key is unconfigured or during external connectivity failures.
- * Traceability: FR-05, FR-06, OQ-10, OQ-11
+ * When an API key is configured (or in prod profile), failures throw {@link BusinessException}
+ * with {@link ErrorCode#AI_TRIAGE_FAILED} instead of silently masquerading behind heuristic fallback.
+ * Traceability: FR-05, FR-06, OQ-10, OQ-11, P1 §3.2
  */
 @Component
 @Primary
@@ -39,6 +44,7 @@ public class ClaudeTriageClient implements TriageClient {
     private final LocalFallbackTriageClient fallbackClient;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    private final Environment environment;
 
     @Value("${dos.ai.api-key:}")
     private String apiKey;
@@ -54,10 +60,21 @@ public class ClaudeTriageClient implements TriageClient {
             TriageOutputValidator outputValidator,
             LocalFallbackTriageClient fallbackClient,
             ObjectMapper objectMapper) {
+        this(promptSanitizer, outputValidator, fallbackClient, objectMapper, null);
+    }
+
+    @Autowired
+    public ClaudeTriageClient(
+            PromptSanitizer promptSanitizer,
+            TriageOutputValidator outputValidator,
+            LocalFallbackTriageClient fallbackClient,
+            ObjectMapper objectMapper,
+            @Autowired(required = false) Environment environment) {
         this.promptSanitizer = promptSanitizer;
         this.outputValidator = outputValidator;
         this.fallbackClient = fallbackClient;
         this.objectMapper = objectMapper;
+        this.environment = environment;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
@@ -70,12 +87,21 @@ public class ClaudeTriageClient implements TriageClient {
 
     @Override
     public TriageClassificationResult classify(Ticket ticket, List<Department> allowedDepartments) {
+        return classify(ticket, allowedDepartments, promptSanitizer.buildSystemPrompt(allowedDepartments));
+    }
+
+    public TriageClassificationResult classify(Ticket ticket, List<Department> allowedDepartments, String systemPrompt) {
+        boolean isProd = environment != null && Arrays.asList(environment.getActiveProfiles()).contains("prod");
+
         if (apiKey == null || apiKey.isBlank()) {
-            log.debug("No Claude API key configured; delegating triage to local rule-based fallback");
+            if (isProd) {
+                throw new BusinessException(ErrorCode.AI_TRIAGE_FAILED,
+                        "Claude API key is required in production profile for AI triage");
+            }
+            log.debug("No Claude API key configured (non-prod); delegating triage to local rule-based fallback");
             return fallbackClient.classify(ticket, allowedDepartments);
         }
 
-        String systemPrompt = promptSanitizer.buildSystemPrompt(allowedDepartments);
         String userPrompt = promptSanitizer.buildUserPrompt(ticket);
 
         try {
@@ -102,17 +128,28 @@ public class ClaudeTriageClient implements TriageClient {
 
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 JsonNode responseNode = objectMapper.readTree(response.body());
-                String assistantContent = responseNode.path("content").get(0).path("text").asText("");
+                JsonNode contentNode = responseNode.path("content");
+                if (!contentNode.isArray() || contentNode.isEmpty()) {
+                    throw new BusinessException(ErrorCode.AI_TRIAGE_FAILED, "Empty content array in Claude response");
+                }
+                String assistantContent = contentNode.get(0).path("text").asText("");
                 return outputValidator.validateAndParse(assistantContent, allowedDepartments);
-            } else {
-                log.warn("Claude API call returned non-200 status code: {}. Body: {}. Falling back to rule engine.",
-                        response.statusCode(), response.body());
-                return fallbackClient.classify(ticket, allowedDepartments);
             }
+
+            log.warn("Claude API call failed with status {} for ticket [{}]",
+                    response.statusCode(), ticket.getTicketNumber());
+            throw new BusinessException(ErrorCode.AI_TRIAGE_FAILED,
+                    "Claude API returned HTTP " + response.statusCode());
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(ErrorCode.AI_TRIAGE_FAILED, "Claude API call interrupted");
         } catch (Exception e) {
-            log.error("Failed to invoke Claude API for ticket [{}]: {}. Falling back to rule engine.",
+            log.error("Failed to invoke Claude API for ticket [{}]: {}",
                     ticket.getTicketNumber(), e.getMessage());
-            return fallbackClient.classify(ticket, allowedDepartments);
+            throw new BusinessException(ErrorCode.AI_TRIAGE_FAILED,
+                    "Claude API invocation failed: " + e.getMessage());
         }
     }
 }

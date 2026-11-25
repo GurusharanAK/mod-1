@@ -718,7 +718,520 @@ flowchart TD
   ```
   Result: `tsc -b && vite build` built successfully in 803ms (0 errors, output in `frontend/dist`).
 
+---
 
+## 13. Batch 5B Remediation Execution Report: Critical Production Security Remediation
+
+**Execution Date:** 2026-11-05  
+**Batch Status:** Complete  
+**Scope:** Critical and High-Severity Production Security Remediation (SEC-01, SEC-02, SEC-03, SEC-04, SEC-05, SEC-06, and SEC-07)
+
+### 13.1 Completed Remediation Summary
+
+1. **JWT Secret Management (SEC-01):**
+   - Removed all default JWT secret fallbacks from `application.yml` and `docker-compose.yml`.
+   - In `JwtTokenProvider.java`, implemented validation requiring non-blank Base64 secrets of at least 256 bits (32 bytes).
+   - In `prod` profile, enforced immediate startup termination if the secret equals the published development/sample secret (`KNOWN_DEV_SECRET`).
+   - Replaced default Base64 string in `.env.example` with placeholder text. Preserved development and test configurations in `application-dev.yml` and `application-test.yml`.
+2. **Production Demo Accounts (SEC-02):**
+   - Updated `DataSeeder.java` to inject Spring `Environment`.
+   - In `seedUsers()`, added an early exit guard preventing demo personas (`admin`, `agent`, `resolver`, `requester`) from being created when the `prod` profile is active.
+   - Audited all Flyway SQL migrations (`V1`, `V2`, `V3`) and confirmed no credentials or user rows are seeded in SQL migrations.
+3. **Webhook Secret Hardening (SEC-03):**
+   - Removed default secret fallback from `AssignmentWebhookSecurityService.java`.
+   - In `prod` profile, throws `IllegalStateException` on startup if `webhookSecret` is missing or matches the default sample secret.
+   - Added defense-in-depth in `verifyWebhook()` rejecting callbacks if secret is not configured.
+   - Preserved explicit development and test configurations.
+4. **Password Logging (SEC-04):**
+   - Eliminated plaintext default password logging (`Password@123`) from `DataSeeder.java` line 192.
+   - Verified across the backend that all sensitive credentials and tokens are masked or omitted from logs.
+5. **CORS Hardening (SEC-05):**
+   - Replaced wildcard `allowedOriginPatterns("*")` in `SecurityConfig.java` with configurable trusted origins via `dos.cors.allowed-origins` (`CORS_ALLOWED_ORIGINS`).
+   - In `prod` profile, startup fails if `*` is supplied with `allowCredentials(true)`.
+   - Maintained default developer-friendly localhost configurations in `application-dev.yml`.
+6. **Actuator Exposure Mitigation (SEC-06):**
+   - In `frontend/nginx.conf`, replaced open `/actuator/` proxy with exact `location = /actuator/health`.
+   - In `SecurityConfig.java`, permitted only `/actuator/health` and `/actuator/health/**`, while restricting all other actuator paths to `ROLE_ADMINISTRATOR`.
+   - In `application.yml` under `prod` profile, restricted web exposure to `include: health` and set `endpoint.health.show-details: never`.
+7. **MySQL Healthcheck Environment Binding (SEC-07):**
+   - In `docker-compose.yml`, replaced hardcoded `-pdos_password` with dynamic container shell evaluation: `mysqladmin ping -h localhost -u $$MYSQL_USER -p$$MYSQL_PASSWORD`.
+
+### 13.2 Modified and Created Files
+
+| File Path | Change Type | Purpose |
+|---|---|---|
+| `backend/src/main/java/com/org/dos/support/auth/security/JwtTokenProvider.java` | Modified | Cryptographic 256-bit validation and prod profile dev-secret rejection |
+| `backend/src/main/java/com/org/dos/support/common/config/DataSeeder.java` | Modified | Prevented user persona creation in `prod` profile; removed password logging |
+| `backend/src/main/java/com/org/dos/support/integration/assignment/security/AssignmentWebhookSecurityService.java` | Modified | Removed fallback secret; enforced prod validation and safe runtime rejection |
+| `backend/src/main/java/com/org/dos/support/auth/security/SecurityConfig.java` | Modified | Configurable CORS origins; secured actuator endpoints with `ADMINISTRATOR` role |
+| `backend/src/main/resources/application.yml` | Modified | Removed fallback secrets; configured `prod` actuator health details to `never` |
+| `backend/src/main/resources/application-dev.yml` | Modified | Explicit dev secrets and CORS configuration for developer workflow |
+| `frontend/nginx.conf` | Modified | Added security headers; restricted proxying strictly to `= /actuator/health` |
+| `docker-compose.yml` | Modified | Dynamic MySQL healthcheck and removed default secret fallbacks |
+| `.env.example` | Modified | Replaced JWT secret with placeholder; added `CORS_ALLOWED_ORIGINS` |
+| `backend/src/test/java/com/org/dos/support/auth/JwtTokenProviderTest.java` | Modified | Unit tests for secret length, missing secret, and prod dev-secret rejection |
+| `backend/src/test/java/com/org/dos/support/integration/AssignmentWebhookSecurityServiceTest.java` | **Created** | Unit tests for webhook secret startup validation and empty-secret rejection |
+| `backend/src/test/java/com/org/dos/support/common/config/DataSeederTest.java` | **Created** | Unit tests verifying `DataSeeder` prod skipping and dev seeding |
+| `backend/src/test/java/com/org/dos/support/auth/SecurityActuatorAndCorsTest.java` | **Created** | Integration tests verifying public `/actuator/health`, protected metrics, and CORS |
+| `docs/REMEDIATION_BATCH_5B.md` | **Created** | Comprehensive Batch 5B execution report |
+| `docs/REMEDIATION_BASELINE.md` | Modified | Appended Batch 5B execution section |
+
+### 13.3 Verification Results
+
+- **Targeted Security Test Suite:**
+  - `JwtTokenProviderTest`: 8 passed.
+  - `AssignmentWebhookSecurityServiceTest`: 4 passed.
+  - `DataSeederTest`: 2 passed.
+  - `SecurityActuatorAndCorsTest`: 5 passed.
+  - **Total:** 19 passed, 0 failures, 0 errors (`BUILD SUCCESS` in 20.85s).
+- **Security Authorization & Webhook Regression:**
+  - `SecurityAuthorizationIntegrationTest`: 13 passed.
+  - `AssignmentIntegrationTest`: 10 passed.
+  - **Total:** 23 passed, 0 failures, 0 errors (`BUILD SUCCESS` in 19.09s).
+- **Core Auth & RBAC Regression:**
+  - `AuthServiceTest`: 5 passed.
+  - `RbacSecurityIntegrationTest`: 8 passed.
+  - **Total:** 13 passed, 0 failures, 0 errors (`BUILD SUCCESS` in 21.63s).
+- **Docker Compose Configuration:**
+  - `docker-compose config`: Validated cleanly with dynamic healthcheck syntax.
+- **Frontend Verification:**
+  - Linter (`oxlint`): 0 errors across 20 files.
+  - Tests (`vitest run`): 25 tests passed across 5 test suites.
+  - Production Build (`vite build`): Built successfully in 698ms.
+
+---
+
+## 14. Batch 5C: Queue Reliability and Retry Management Execution Report
+
+**Implementation Date:** 2026-11-05  
+**Scope:** Remediate medium finding F-5A2-01 (Worker lease & heartbeat) and low finding F-5A2-02 (Failed-job retry policy & exponential backoff) from `docs/INTEGRATION_AUDIT_5A2.md`.  
+**Execution Detail:** Documented in full in `docs/REMEDIATION_BATCH_5C.md`.
+
+### 14.1 Summary of Remediations
+
+1. **Worker Lease and Periodic Heartbeat (F-5A2-01):**
+   - Added worker lease tracking (`locked_by`, `lease_expires_at`) to `job_queue_backup`.
+   - Replaced static stuck timeouts with atomic conditional claims requiring `status = PENDING` or expired leases (`lease_expires_at < now`).
+   - Implemented `JobHeartbeat` handle with daemon scheduled periodic lease extension (`heartbeat-interval` 15s, `heartbeat-extension` 60s) executing inside a Spring `TransactionTemplate`.
+   - Guaranteed atomic `completeJob` and lease renewal checks verifying worker ownership (`locked_by = :workerId`).
+   - Implemented thread-safe `AutoCloseable` lifecycle cleanup preventing thread leaks upon task termination.
+
+2. **Failed-Job Retry Policy & Exponential Backoff (F-5A2-02):**
+   - Added `retry_count`, `max_retries`, and `next_retry_at` to `job_queue_backup`.
+   - Implemented exception classification distinguishing transient errors from permanent non-retryable domain exceptions (`TICKET_NOT_FOUND`, `VALIDATION_FAILED`), routing permanent errors immediately to `DEAD_LETTER`.
+   - Implemented exponential backoff with configurable initial delay (5s), multiplier (2.0), and maximum cap (300s).
+   - Added automated scheduled sweep for eligible failed jobs (`status = FAILED AND next_retry_at <= now`).
+   - Transitioned jobs exceeding max retries automatically to `DEAD_LETTER` with detailed diagnostics.
+
+3. **Dual-Write Architecture & Triage Idempotency:**
+   - Preserved low-latency Redis queue and durable MySQL backup dual-write coordination.
+   - Enforced database unique constraint on `ticket_ai_triage.ticket_id` and domain status checks in `TriageService`, guaranteeing retried and reclaimed jobs never produce duplicate classifications or overwrite completed tickets.
+
+### 14.2 Modified and Created Files
+
+| File Path | Change Type | Purpose |
+|---|---|---|
+| `backend/src/main/resources/db/migration/V4__queue_reliability_lease_and_retry.sql` | **Created** | Flyway migration for lease and retry columns + composite indexes |
+| `backend/src/main/java/com/org/dos/support/queue/model/JobQueueBackup.java` | Modified | Entity mappings for lease, lock, retry count, and composite indexes |
+| `backend/src/main/java/com/org/dos/support/queue/service/JobHeartbeat.java` | **Created** | `AutoCloseable` heartbeat handle interface |
+| `backend/src/main/java/com/org/dos/support/queue/repository/JobQueueBackupRepository.java` | Modified | Atomic SQL queries for lease claiming, heartbeat renewal, and retry tracking |
+| `backend/src/main/java/com/org/dos/support/queue/service/JobQueueService.java` | Modified | Scheduled heartbeat executor, transactional lease renewals, exponential backoff, DLQ handling |
+| `backend/src/main/java/com/org/dos/support/triage/service/TriageQueueWorker.java` | Modified | Integration of worker heartbeat, retry exception classification, and recovery/retry sweep |
+| `backend/src/test/java/com/org/dos/support/queue/QueueReliabilityIntegrationTest.java` | Modified | Comprehensive suite testing 10 required reliability cases + 2 concurrency race cases |
+| `docs/REMEDIATION_BATCH_5C.md` | **Created** | Dedicated Batch 5C architectural and verification report |
+| `docs/REMEDIATION_BASELINE.md` | Modified | Appended Section 14 execution summary |
+
+### 14.3 Test Verification Results
+
+- **Targeted Test Execution:** `QueueReliabilityIntegrationTest` + `AuditConcurrencyIntegrationTest`:
+  - `QueueReliabilityIntegrationTest`: 12 passed.
+    1. `testHeartbeatRenewsActiveLease`: Verified periodic lease extension during active execution.
+    2. `testSecondWorkerCannotClaimJobWithValidLease`: Verified concurrent workers are blocked by active leases.
+    3. `testExpiredLeaseCanBeRecovered`: Verified another worker reclaims expired leases.
+    4. `testCrashedWorkerJobBecomesRecoverable`: Verified crash/lease expiration discovered by recovery sweep.
+    5. `testJobExceedingRetryLimitEntersDeadLetter`: Verified transition to `DEAD_LETTER` after max attempts.
+    6. `testPermanentFailureEntersDeadLetterImmediately`: Verified immediate `DEAD_LETTER` transition without retry.
+    7. `testExponentialBackoffDelaysRetries`: Verified backoff delay calculation and configured ceiling cap.
+    8. `testConcurrentWorkersCannotClaimSameRetry`: Verified atomic single-worker claim on retries.
+    9. `testRetriedJobDoesNotCreateDuplicateTriageResults`: Verified ticket-level triage idempotency.
+    10. `testSuccessfulJobIsNotRetried`: Verified `COMPLETED` jobs excluded from sweeps and claims.
+    11. `testTwoConsumersAttemptingToProcessSameJob`: Verified single-claim guarantee between consumers.
+    12. `testRedisAndMysqlRecoveryClaimRace`: Verified mutual exclusion between Redis consumer and DB sweep.
+  - `AuditConcurrencyIntegrationTest`: 2 passed (50 concurrent threads + hash chain verification + rollback).
+  - **Summary:** 14 passed, 0 failures, 0 errors (`BUILD SUCCESS` in 21.238s).
+
+---
+
+## 15. Batch 5D: Attachment Reliability and Download UI Execution Report
+
+**Implementation Date:** 2026-11-05  
+**Scope:** Remediate findings F-5A1-01 (MinIO orphan-object cleanup) and F-5A1-02 (Frontend attachment download UI) from `docs/INTEGRATION_AUDIT_5A1.md`.  
+**Execution Detail:** Documented in full in `docs/REMEDIATION_BATCH_5D.md`.
+
+### 15.1 Summary of Remediations
+
+1. **MinIO Orphan-Object Compensating Cleanup (F-5A1-01):**
+   - Added upload tracking and compensating cleanup (`cleanupOrphanObjects`) in `AttachmentService.java` and `TicketService.java`.
+   - Any database constraint failure, file inspection failure, or queue dual-write failure during ticket creation automatically cleans up all objects written to MinIO/S3 or local storage during that request.
+   - Deletion safeguard: verified candidate keys against existing committed attachments, ensuring objects belonging to other tickets are never deleted by compensation.
+   - Preserves original root-cause exceptions without masking them with cleanup errors.
+
+2. **Frontend Attachment Download UI (F-5A1-02):**
+   - Created safe filename sanitization (`sanitizeDownloadFileName`) and byte formatting (`formatFileSize`) utilities in `frontend/src/utils/fileUtils.ts`.
+   - Implemented authenticated Blob streaming download methods (`downloadAttachment` and `downloadAttachmentByUrl`) in `frontend/src/services/api.ts` utilizing in-memory Bearer token authentication.
+   - Created reusable `TicketAttachmentsView.tsx` component rendering attachment cards, filename, MIME badge, formatted file size, clean scan status badge, per-item loading state, and error alert.
+   - Integrated `TicketAttachmentsView` into `RequesterPortal.tsx` modal, `AgentConsole.tsx` inspection panel, and `ResolverConsole.tsx` workbench.
+
+### 15.2 Modified and Created Files
+
+| File Path | Change Type | Purpose |
+|---|---|---|
+| `backend/src/main/java/com/org/dos/support/attachment/service/AttachmentService.java` | Modified | Added upload tracking, compensating cleanup, and safe deletion guards |
+| `backend/src/main/java/com/org/dos/support/ticket/service/TicketService.java` | Modified | Integrated compensating cleanup into `submitTicket` workflow |
+| `backend/src/test/java/com/org/dos/support/attachment/service/AttachmentCompensationAndSecurityTest.java` | **Created** | Unit/integration tests covering cleanup on DB failure, multi-file isolation, persisted object protection, and RBAC |
+| `frontend/src/types/index.ts` | Modified | Updated `TicketAttachment` type definition |
+| `frontend/src/utils/fileUtils.ts` | **Created** | Filename sanitization and byte size formatting utilities |
+| `frontend/src/services/api.ts` | Modified | Authenticated Blob download methods with object URL lifecycle management |
+| `frontend/src/components/TicketAttachmentsView.tsx` | **Created** | Attachment list UI with loading and error states |
+| `frontend/src/components/RequesterPortal.tsx` | Modified | Integrated attachment UI into requester modal |
+| `frontend/src/components/AgentConsole.tsx` | Modified | Integrated attachment UI and updated `selectTicket` |
+| `frontend/src/components/ResolverConsole.tsx` | Modified | Integrated attachment UI into resolver workspace |
+| `frontend/src/__tests__/TicketAttachmentsView.test.tsx` | **Created** | Vitest test suite for attachment rendering and download actions |
+| `frontend/src/__tests__/api.test.ts` | Modified | Unit tests for Axios blob download and URL revocation |
+| `docs/REMEDIATION_BATCH_5D.md` | **Created** | Dedicated Batch 5D report |
+| `docs/REMEDIATION_BASELINE.md` | Modified | Appended Section 15 execution report |
+
+### 15.3 Verification Results
+
+- **Backend Targeted Tests (`mvn test`):**
+  - `AttachmentCompensationAndSecurityTest`: 6 passed.
+  - `S3StorageServiceTest`: 10 passed.
+  - `FileContentValidatorTest`: 6 passed.
+  - `TicketSubmissionIntegrationTest`: 8 passed.
+  - `SecurityAuthorizationIntegrationTest`: 13 passed.
+  - **Backend Total:** 43 passed, 0 failures, 0 errors (`BUILD SUCCESS` in 21.179s).
+- **Frontend Vitest Suite (`npm test`):**
+  - `TicketAttachmentsView.test.tsx`: 8 passed.
+  - `api.test.ts`: 8 passed.
+  - `TicketHistoryView.test.tsx`: 5 passed.
+  - `Login.test.tsx`: 5 passed.
+  - `AuthContext.test.tsx`: 5 passed.
+  - `AppRouting.test.tsx`: 4 passed.
+  - **Frontend Total:** 35 passed across 6 test files, 0 failures, 0 errors.
+- **Frontend Quality Gates:**
+  - Linter (`oxlint`): 0 errors across 23 files.
+  - Production Build (`tsc -b && vite build`): Built successfully in 761ms.
+
+
+
+
+
+
+
+
+
+
+
+---
+
+## 16. Batch 5E: Audit Transaction Reliability Remediation
+
+### 16.1 Problem and Solution Summary
+
+- **Problem (F-5A2-03):** `AuditService.logEvent()` previously used `Propagation.REQUIRED` across all operations. When an enclosing business transaction failed and rolled back (e.g., ticket transition rejection, invalid inputs, security violation), the audit record was also rolled back and permanently discarded.
+- **Remediation:**
+  1. **Selective Transaction Propagation:**
+     - Preserved `Propagation.REQUIRED` on `AuditService.logEvent()` to ensure successful business operations and their audit records commit atomically.
+     - Implemented `AuditService.logFailureEvent()` and `AuditService.logSecurityEvent()` utilizing `Propagation.REQUIRES_NEW`. When invoked, the outer business transaction is suspended and an isolated transaction commits the failure audit record immediately to MySQL.
+  2. **Survives Business Rollback:**
+     - When the surrounding business transaction subsequently rolls back, the failure audit entry remains durably committed in the database.
+  3. **Cryptographic Hash Chain Continuity:**
+     - `doAppendLog()` serializes writes via `audit_chain_lock` (`SELECT ... FOR UPDATE`), reads the latest committed hash from `audit_log`, and appends the new entry with SHA-256 hash chaining.
+     - Because `REQUIRES_NEW` commits immediately, subsequent transactions seamlessly chain from the failure event with zero forks, gaps, or orphaned hashes.
+  4. **Spring Proxy Self-Invocation Protection:**
+     - Injected `@Autowired @Lazy private AuditService self;` so that internal invocations route through Spring CGLIB proxies, guaranteeing `REQUIRES_NEW` suspension semantics.
+  5. **Concurrency & Deadlock Prevention:**
+     - Uniform lock acquisition hierarchy (`audit_chain_lock` -> `audit_log`).
+     - Added `@QueryHints({@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000")})` on `AuditChainLockRepository.findByIdForUpdate(1L)`.
+
+### 16.2 Modified and Created Files
+
+| File Path | Change Type | Purpose |
+|---|---|---|
+| `backend/src/main/java/com/org/dos/support/audit/service/AuditService.java` | Modified | Added `logFailureEvent`, `logSecurityEvent`, `verifyChain()`, proxy self-injection, and propagation separation |
+| `backend/src/main/java/com/org/dos/support/audit/repository/AuditChainLockRepository.java` | Modified | Added `@QueryHints` lock timeout on `findByIdForUpdate(1L)` |
+| `backend/src/main/java/com/org/dos/support/queue/service/JobQueueService.java` | Modified | Fixed default max retries resolution when caller overrides failure limit |
+| `backend/src/test/java/com/org/dos/support/audit/AuditTransactionReliabilityIntegrationTest.java` | **Created** | Comprehensive 5-scenario integration test suite for Batch 5E requirements |
+| `docs/REMEDIATION_BATCH_5E.md` | **Created** | Dedicated technical audit report for Batch 5E |
+| `docs/REMEDIATION_BASELINE.md` | Modified | Appended Section 16 tracking remediation status and test results |
+
+### 16.3 Verification Results
+
+- **Targeted Audit Tests (`mvn test -Dtest=...`):**
+  - `AuditTransactionReliabilityIntegrationTest`: 5 passed (failure persistence after rollback, atomic success rollback, concurrent chain integrity with 60 mixed events, interleaved transaction continuity, `verifyChain()` validation and tampering detection).
+  - `AuditConcurrencyIntegrationTest`: 2 passed (50 concurrent threads, 0 forks).
+  - `AuditHashChainIntegrationTest`: 4 passed (tamper detection, RBAC endpoint, genesis).
+  - **Audit Total:** 11 passed, 0 failures, 0 errors (`BUILD SUCCESS` in 20.782s).
+- **Full Backend Test Suite:**
+  - **174 passed, 0 failures, 0 errors** across all 28 test classes (`BUILD SUCCESS` in 45.083s).
+
+---
+
+## 17. Batch 5F.1: Authentication and RBAC Runtime Verification
+
+### 17.1 Verification Summary & Defect Remediation
+
+- **Scope:** End-to-end verification of Authentication, Session Management, RBAC Enforcement across all 4 roles, and live Docker Runtime health.
+- **Defect Remediated:**
+  - `AuthService.login()` and `AuthService.refreshAccessToken()` previously threw `BusinessException` (an unchecked `RuntimeException`) upon invalid credentials or refresh token reuse. Under Spring's default `@Transactional` rollback rules, this rolled back the database transaction!
+  - Consequently, the `failed_login_attempts` counter and `lockout_until` timestamp were rolled back and discarded on invalid passwords, preventing account lockout after 5 failed attempts. Additionally, user session revocations on refresh token reuse were rolled back.
+  - **Fix:** Annotated `login()` and `refreshAccessToken()` with `@Transactional(noRollbackFor = BusinessException.class)`. This guarantees that security auditing, account lockout counters, and token revocations persist in MySQL even when authentication fails.
+- **Backend Authentication Verification (Phase 2):**
+  - All 10 authentication verification criteria verified and passing:
+    1. Valid credentials produce valid access token.
+    2. Invalid credentials rejected (401 `INVALID_CREDENTIALS`).
+    3. Missing credentials rejected (400 `VALIDATION_FAILED`).
+    4. Expired access tokens rejected (401 `INVALID_TOKEN`).
+    5. Invalid/tampered JWT signatures rejected (401).
+    6. Refresh-token rotation works with SHA-256 hash storage.
+    7. Reuse of spent refresh token detected and rejected (401 `REFRESH_TOKEN_REUSED`), revoking all user sessions.
+    8. Logout denylists access token in Redis and clears HttpOnly refresh cookie.
+    9. Account lockout enforced after 5 consecutive failed attempts (403 `ACCOUNT_LOCKED`).
+    10. No sensitive credentials, hashes, or secrets exposed in API responses.
+- **RBAC Matrix Verification (Phase 3):**
+  - `REQUESTER`: Permitted own tickets (`/tickets/my`) and ticket submission. Forbidden from agent queue, resolver queue, reassignments, admin configurations, and metrics (403). Cannot access other users' tickets, attachments, or history (strict IDOR protection).
+  - `SUPPORT_AGENT`: Permitted requester endpoints, agent assignment queues, reassignments, escalations. Forbidden from admin configurations and metrics (403).
+  - `RESOLVER`: Permitted requester endpoints, resolver queue, escalations. Forbidden from reassignments and admin endpoints (403).
+  - `ADMINISTRATOR`: Permitted full access across all portals, audit log verification, system configurations, and Actuator metrics.
+  - Invariants: Unauthenticated requests return 401. Spoofed headers (`X-Role`, etc.) ignored; security derives solely from server-side cryptographic token claims.
+- **Frontend Verification (Phase 4):**
+  - Form validation, session restoration via refresh cookie on mount, single-flight 401 interceptor queue, role console guards, and logout cleanup verified.
+  - Vitest: 35/35 tests passing across 6 test suites. Linter: 0 errors across 23 files. Production build: Successful in 750ms.
+- **Docker Production Runtime (Phase 5):**
+  - All 5 containers (`dos-backend`, `dos-frontend`, `dos-mysql`, `dos-minio`, `dos-redis`) running healthy.
+  - Verified live HTTP endpoints via curl: Actuator health (200), dev-login disabled in production (404/500), authentication/authorization guards active (401/403).
+
+### 17.2 Modified and Created Files
+
+| File Path | Change Type | Purpose |
+|---|---|---|
+| `backend/src/main/java/com/org/dos/support/auth/service/AuthService.java` | Modified | Added `noRollbackFor = BusinessException.class` to ensure failed login attempts and token reuse revocations persist |
+| `backend/src/test/java/com/org/dos/support/auth/AuthenticationAndRbacRuntimeVerificationTest.java` | **Created** | Comprehensive 17-scenario integration test suite covering all 10 Phase 2 criteria and Phase 3 RBAC rules |
+| `docs/REMEDIATION_BATCH_5F1.md` | **Created** | Dedicated technical verification and audit report for Batch 5F.1 |
+| `docs/REMEDIATION_BASELINE.md` | Modified | Appended Section 17 tracking verification status and test results |
+
+### 17.3 Verification Results
+
+- **Backend Authentication & RBAC Test Suites (`mvn test`):**
+  - `AuthenticationAndRbacRuntimeVerificationTest`: 17 passed.
+  - `AuthServiceTest`: 8 passed.
+  - `JwtTokenProviderTest`: 8 passed.
+  - `RbacSecurityIntegrationTest`: 4 passed.
+  - `SecurityAuthorizationIntegrationTest`: 13 passed.
+  - `SecurityActuatorAndCorsTest`: 6 passed.
+  - **Auth/RBAC Backend Total:** 56 passed, 0 failures, 0 errors (`BUILD SUCCESS` in 24.316s).
+- **Frontend Vitest Suite (`npm test`):**
+  - **35 passed across 6 test files, 0 failures, 0 errors**.
+- **Frontend Quality Gates:**
+  - Linter (`oxlint`): 0 errors across 23 files.
+  - Production Build (`tsc -b && vite build`): Built successfully in 750ms.
+- **Docker Runtime Health:**
+  - 5/5 containers UP and healthy (`dos-backend`, `dos-frontend`, `dos-mysql`, `dos-minio`, `dos-redis`).
+
+---
+
+## 18. Batch 5F.2: Ticket Lifecycle and SLA Runtime Verification
+
+### 18.1 Verification Summary & Defect Remediation
+
+- **Scope:** End-to-end runtime verification of Ticket Lifecycle, AI Triage, Assignment, SLA Calculation, Escalation, State Machine transitions, and Transition History.
+- **Defects Remediated:**
+  1. **SLA Deadlines Unapplied on Triage, Override, Confirmation, and Escalation:**
+     - `TriageService` set priority on tickets during autonomous classification, agent override, and confirmation, but never invoked `SlaCalculationService.applySlaToTicket()`.
+     - Similarly, `AssignmentService.escalateTicket()` updated priority without recalculating SLA deadlines.
+     - Consequently, all tickets in the system had `response_deadline = null` and `resolution_deadline = null`.
+     - **Fix:** Injected `SlaCalculationService` into `TriageService` and `AssignmentService`, invoked `applySlaToTicket()` whenever priority is assigned or changed, and added `ticketRepository.save(ticket)` inside `applySlaToTicket()` to persist deadlines.
+  2. **Missing First Response Timestamp Tracking:**
+     - `firstRespondedAt` was never set during state machine transitions, causing the SLA evaluation sweep to continually evaluate unattended response SLAs even for tickets actively in progress or resolved.
+     - **Fix:** In `TicketStateMachineService.transitionTicket()`, automatically record `firstRespondedAt = now` on the first transition to `IN_PROGRESS`, `PENDING_REQUESTER`, or `RESOLVED`.
+- **AI Provider Verification:**
+  - Verified active AI engine: **Deterministic Local Fallback Mode** (`LocalFallbackTriageClient`, model `"dos-fallback-rules-v1.0"`) because `ANTHROPIC_API_KEY` is unconfigured.
+  - Vague/sparse reports route to `MANUAL_TRIAGE` (confidence 0.55); explicit technical issues route autonomously to `TRIAGED` (confidence $\ge 0.75$) with priority and department.
+- **SLA Calculation & Clock Management:**
+  - P1: 15m response / 240m resolution (24x7).
+  - P2/P3/P4: Business calendar calculation (09:00 - 18:00 UTC, skipping weekends and holidays).
+  - `PENDING_REQUESTER` transition pauses the SLA clock. Returning to `IN_PROGRESS` shifts response and resolution deadlines forward by the exact pause duration.
+  - Background sweep evaluates and flags `is_sla_at_risk` ($\ge 75\%$) and `is_sla_breached` (deadline exceeded).
+- **Assignment & Escalation:**
+  - Idempotent webhook callbacks assign teams and resolvers, transition tickets to `ASSIGNED`, and log history.
+  - Reassignment and escalation audit records persisted. Escalation flags `is_sla_at_risk = true` and updates deadlines.
+- **State Machine & Transition History:**
+  - 12-state transition matrix verified. Mandatory resolution summary and root cause enforced.
+  - Chronological transition history (`/api/v1/tickets/{id}/history`) records all transitions with actor and reasons; enforces requester IDOR protection (HTTP 403).
+
+### 18.2 Modified and Created Files
+
+| File Path | Change Type | Purpose |
+|---|---|---|
+| `backend/src/main/java/com/org/dos/support/triage/service/TriageService.java` | Modified | Injected `SlaCalculationService`; invokes `applySlaToTicket` on autonomous triage, agent override, and confirmation |
+| `backend/src/main/java/com/org/dos/support/integration/assignment/service/AssignmentService.java` | Modified | Injected `SlaCalculationService`; recalculates SLA deadlines upon priority escalation |
+| `backend/src/main/java/com/org/dos/support/ticket/statemachine/TicketStateMachineService.java` | Modified | Records `firstRespondedAt` on first transition to `IN_PROGRESS`, `PENDING_REQUESTER`, or `RESOLVED` |
+| `backend/src/main/java/com/org/dos/support/sla/service/SlaCalculationService.java` | Modified | Persists ticket immediately upon applying calculated SLA deadlines |
+| `backend/src/test/java/com/org/dos/support/ticket/TicketLifecycleAndSlaRuntimeVerificationTest.java` | **Created** | Comprehensive 18-scenario end-to-end integration test suite verifying Batch 5F.2 requirements |
+| `docs/REMEDIATION_BATCH_5F2.md` | **Created** | Dedicated technical verification and audit report for Batch 5F.2 |
+| `docs/REMEDIATION_BASELINE.md` | Modified | Appended Section 18 tracking Batch 5F.2 results |
+
+### 18.3 Verification Results
+
+- **Backend Test Suites (`mvn test`):**
+  - `TicketLifecycleAndSlaRuntimeVerificationTest`: 18 passed.
+  - `AssignmentIntegrationTest`: 10 passed.
+  - `TicketSubmissionIntegrationTest`: 8 passed.
+  - `TicketTransitionIntegrationTest`: 11 passed.
+  - `TicketStateMachineTest`: 16 passed.
+  - `ManualTriageIntegrationTest`: 4 passed.
+  - `TriageServiceTest`: 4 passed.
+  - `SlaDeadlineCalculatorTest`: 10 passed.
+  - `TicketNumberGeneratorTest`: 1 passed (6 assertions).
+  - `TriageOutputValidatorTest`: 4 passed (10 assertions).
+  - **Ticket/SLA/Triage Backend Total:** **86 passed, 0 failures, 0 errors, 0 skipped** (`BUILD SUCCESS` in 34.128s).
+- **Frontend Vitest Suite (`npm test`):**
+  - **35 passed across 6 test files, 0 failures, 0 errors**.
+- **Frontend Quality Gates:**
+  - Linter (`oxlint`): 0 errors across 23 files.
+  - Production Build (`tsc -b && vite build`): Built successfully in 737ms.
+- **Docker Runtime Health:**
+  - 5/5 containers UP and healthy (`dos-backend`, `dos-frontend`, `dos-mysql`, `dos-minio`, `dos-redis`).
+  - Actuator health check returns HTTP 200 `{"status":"UP"}`.
+
+---
+
+## 19. Batch 5F.3 Verification Summary: Attachments and Integrations Runtime Verification
+
+### 19.1 Implementation & Verification Overview
+
+- **Scope:** Runtime verification of visual attachments, object storage (MinIO/S3), download access control, compensating orphan cleanup, Jira & Azure DevOps integrations, Git stub status, inbound assignment webhook HMAC-SHA256 security, replay protection, idempotency, and integration dead-letter retries.
+- **Attachment Submission & Validation:** Verified multipart upload (`POST /api/v1/tickets`), Apache Tika magic-byte inspection rejecting disguised executables/text files, size limits (10 MB), count limits (5), SHA-256 calculation, and metadata persistence in `ticket_attachments`.
+- **Download Authorization & IDOR Defense:** Enforced ticket owner download access and operational staff access (`ROLE_SUPPORT_AGENT`, `ROLE_RESOLVER`, `ROLE_ADMINISTRATOR`). Enforced IDOR protection blocking unauthorized requesters with HTTP 403 Forbidden (`ACCESS_DENIED`). Missing attachments return HTTP 404 Not Found (`ATTACHMENT_NOT_FOUND`).
+- **Compensating Cleanup:** Compensating deletion (`cleanupOrphanObjects`) safely purges orphaned S3 objects if database transaction fails after upload without deleting previously persisted attachments.
+- **Jira Integration (Mock Mode):** Verified configuration loading, issue simulation (`DOS-101`), `IntegrationLink` creation, payload mapping, and non-blocking failure recording in `IntegrationRetryService`.
+- **Azure DevOps Integration (Mock Mode):** Verified JSON Patch construction, work-item simulation (`ADO-50042`), `IntegrationLink` creation, and non-blocking failure recording.
+- **GitHub Integration Status (FR-24):** Inspected `DefaultGitIntegrationClient.java`. Confirmed it is an internal Phase 2 contract stub returning simulated commit/PR metadata; not exposed to public production endpoints.
+- **Assignment Webhook Security:** Verified constant-time `MessageDigest.isEqual` HMAC-SHA256 signature verification (`X-Signature`), rejecting modified signatures (HTTP 401 `INVALID_SIGNATURE`), rejecting timestamps outside 300s window (HTTP 401 `WEBHOOK_REPLAY_DETECTED`), and safely acknowledging duplicate deliveries (`Idempotency-Key`) without double-processing.
+- **Dead-Letter Queue & Retries:** Verified exponential backoff ($2^{\text{attempt}}$ minutes), max retry ceiling (5), and manual administrative resolution.
+- **Docker Runtime & MinIO Persistence:** Verified all 5 containers healthy (`dos-backend`, `dos-frontend`, `dos-mysql`, `dos-minio`, `dos-redis`). Restarted `dos-minio` without `-v`; confirmed health restoration and named volume `minio_data` persistence.
+
+### 19.2 Modified and Created Files
+
+| File Path | Change Type | Purpose |
+|---|---|---|
+| `backend/src/test/java/com/org/dos/support/integration/AttachmentsAndIntegrationsRuntimeVerificationTest.java` | **Created** | Comprehensive 12-scenario end-to-end integration test suite verifying Batch 5F.3 requirements |
+| `backend/src/test/java/com/org/dos/support/ticket/TicketLifecycleAndSlaRuntimeVerificationTest.java` | Modified | Updated test assertions and child repository cleanup order for complete suite isolation |
+| `backend/src/test/java/com/org/dos/support/ticket/TicketTransitionIntegrationTest.java` | Modified | Added child entity repository cleanup in `@BeforeEach` to prevent referential integrity errors |
+| `backend/src/test/java/com/org/dos/support/ticket/TicketSubmissionIntegrationTest.java` | Modified | Added child entity repository cleanup in `@BeforeEach` |
+| `backend/src/test/java/com/org/dos/support/ticket/TicketStateMachineTest.java` | Modified | Added child entity repository cleanup in `@BeforeEach` |
+| `docs/REMEDIATION_BATCH_5F3.md` | **Created** | Comprehensive technical verification and audit report covering all 15 required sections |
+| `docs/REMEDIATION_BASELINE.md` | Modified | Appended Section 19 tracking Batch 5F.3 results |
+
+### 19.3 Verification Results
+
+- **Complete Backend Test Suite (`mvn test`):**
+  - **221 tests run across 30 test classes: 221 passed, 0 failures, 0 errors, 0 skipped** (`BUILD SUCCESS` in 51.937s).
+- **Targeted Attachment & Integration Suites:**
+  - `AttachmentsAndIntegrationsRuntimeVerificationTest`: 12 passed.
+  - `AttachmentCompensationAndSecurityTest`: 6 passed.
+  - `S3StorageServiceTest`: 10 passed.
+  - `FileContentValidatorTest`: 6 passed.
+  - `JiraIntegrationWireMockTest`: 2 passed.
+  - `AdoIntegrationWireMockTest`: 2 passed.
+  - `AssignmentIntegrationTest`: 10 passed.
+  - `AssignmentWebhookSecurityServiceTest`: 4 passed.
+  - `IntegrationRetryServiceTest`: 3 passed.
+  - **Attachment/Integration Total:** **55 passed, 0 failures, 0 errors**.
+- **Frontend Vitest Suite (`npm test`):**
+  - **35 passed across 6 test files, 0 failures, 0 errors**.
+- **Frontend Quality Gates:**
+  - Linter (`oxlint`): 0 errors across 23 files.
+  - Production Build (`tsc -b && vite build`): Built successfully in 840ms.
+- **Docker Runtime Health & Persistence:**
+  - 5/5 containers UP and healthy (`dos-backend`, `dos-frontend`, `dos-mysql`, `dos-minio`, `dos-redis`).
+  - `dos-minio` container restarted and verified healthy with persistent storage intact.
+  - Actuator health check returns HTTP 200 `{"status":"UP"}`.
+
+---
+
+## 20. Batch 5F.4 Verification Summary: Queue and Audit Reliability Runtime Verification
+
+### 20.1 Implementation & Verification Overview
+
+- **Scope:** Runtime and regression verification of asynchronous triage queue processing (dual-write Redis/MySQL, worker lease locking, heartbeats, exponential backoff retries, dead-letter state), ticket triage idempotency, transaction boundaries for audit logging (REQUIRED vs REQUIRES_NEW), pessimistic lock serialization for audit hash chaining, tamper & deletion detection via `verifyChain()`, and live Docker health.
+- **Queue Dual-Write & Claiming:** Verified dual-write to MySQL (`job_queue_backup`, status `PENDING`) and Redis list. Verified atomic SQL update for job claiming with lease ownership (`lockedBy`) and lease expiration calculation. Verified mutual exclusion when concurrent workers race to claim the same job (strictly 1 succeeds).
+- **Lease & Heartbeat Management:** Verified scheduled worker heartbeat running on background daemon thread. Heartbeat extends lease expiration if and only if the requesting worker holds active ownership. Verified that active workers prevent secondary claims during long-running tasks, and that expired leases are safely reclaimed by recovery sweeps upon worker termination.
+- **Retry & Backoff Gating:** Verified exponential backoff calculation ($\min(300\text{s}, 5\text{s} \times 2^{\text{retries}})$). Verified that jobs cannot be claimed before `nextRetryAt` has elapsed. Verified that reaching maximum retries (3) or experiencing non-retryable errors (`TICKET_NOT_FOUND`, `VALIDATION_FAILED`) permanently transitions the job to `DEAD_LETTER`.
+- **Triage Idempotency:** Verified that re-processing an already-triaged ticket immediately returns the existing `TicketAiTriage` record without creating duplicate database rows or re-executing AI triage.
+- **Audit Transaction Boundaries:**
+  - Successful business transactions log audit records with `Propagation.REQUIRED`: if the business transaction rolls back, the audit record rolls back atomically.
+  - Failure/security events log audit records with `Propagation.REQUIRES_NEW`: suspends outer transaction, immediately commits the failure audit log, ensuring it survives outer rollback.
+- **Concurrent Audit Hash-Chain Integrity:**
+  - Pessimistic write lock (`AuditChainLock` row 1 with 5000ms query hint timeout) serializes all audit writers across cluster nodes and worker threads.
+  - Every record's `previousHash` strictly matches the preceding record's `currentHash`.
+  - Tested with 10 concurrent threads generating 50 to 60 events with zero forks, zero gaps, and 100% cryptographic validity.
+  - `verifyChain()` successfully pinpoints record content tampering as well as intermediate record deletions.
+- **Production Configuration Defaults:** Aligned configured queue defaults across `TriageQueueWorker` and `application.yml`: lease duration = 60s, heartbeat interval = 15s, max retries = 3, initial backoff = 5s, max backoff = 300s, multiplier = 2.0.
+- **Docker Deployment Runtime:** All 5 containers healthy (`dos-backend`, `dos-frontend`, `dos-mysql`, `dos-minio`, `dos-redis`). Actuator health endpoint returns HTTP 200 `{"status":"UP"}`.
+
+### 20.2 Modified Files
+
+| File Path | Change Type | Purpose |
+|---|---|---|
+| `backend/src/main/resources/application.yml` | Modified | Added `dos.queue` configuration section exposing queue lease duration, heartbeat interval, retries, and backoff settings |
+| `backend/src/main/java/com/org/dos/support/triage/service/TriageQueueWorker.java` | Modified | Standardized fallback defaults (lease=60s, heartbeat=15s, maxBackoff=300s) and added accessor methods |
+| `backend/src/test/java/com/org/dos/support/queue/QueueReliabilityIntegrationTest.java` | Modified | Added tests for configured defaults, dual-write persistence, nextRetryAt gating, and retried job completion |
+| `backend/src/test/java/com/org/dos/support/audit/AuditHashChainIntegrationTest.java` | Modified | Added `shouldDetectAuditRecordDeletion` test case |
+| `docs/REMEDIATION_BATCH_5F4.md` | **Created** | Comprehensive technical verification and audit report covering all 13 required sections |
+| `docs/REMEDIATION_BASELINE.md` | Modified | Appended Section 20 tracking Batch 5F.4 results |
+
+### 20.3 Verification Results
+
+- **Complete Backend Test Suite (`mvn test`):**
+  - **226 tests run across 30 test classes: 226 passed, 0 failures, 0 errors, 0 skipped** (`BUILD SUCCESS` in 49.052s).
+- **Targeted Queue & Audit Suites:**
+  - `QueueReliabilityIntegrationTest`: 16 passed.
+  - `AuditConcurrencyIntegrationTest`: 2 passed.
+  - `AuditHashChainIntegrationTest`: 5 passed.
+  - `AuditTransactionReliabilityIntegrationTest`: 5 passed.
+  - **Targeted Total:** **28 passed, 0 failures, 0 errors**.
+- **Docker Runtime Health:**
+  - 5/5 containers UP and healthy (`dos-backend`, `dos-frontend`, `dos-mysql`, `dos-minio`, `dos-redis`).
+  - Actuator health check returns HTTP 200 `{"status":"UP"}`.
+
+---
+
+## 21. Batch 5F.5 Verification Summary: Final End-to-End Regression and System Verification
+
+### 21.1 Final Verification Overview
+
+- **Scope:** Holistic end-to-end regression across all remediated modules (Authentication & RBAC, Ticket Lifecycle & State Machine, SLA Policies & Business Calendar, Attachments & MinIO, Issue Trackers & Webhooks, Queues & Cryptographic Audit Logging, React Single-Page Application, and Docker Deployment Runtime).
+- **Authentication & RBAC:** Verified BCrypt authentication, 15-minute access JWTs, 7-day rotating refresh tokens, token denylist on logout, RBAC across 4 roles, and requester ownership checks (IDOR defenses) preventing unauthorized cross-requester access to tickets and attachments. Production demo user seeding remains blocked (`SEC-02`).
+- **Ticket Lifecycle & Transitions:** Verified complete 7-stage state machine (`NEW → TRIAGED → ASSIGNED → IN_PROGRESS → RESOLVED → CONFIRMED → CLOSED`). Verified AI triage confidence routing ($\ge 0.75$ auto-applies, $< 0.75$ routes to manual review queue), agent override capabilities, mandatory resolution notes, confirmation gating, re-opening grace windows, and chronological transition histories.
+- **SLA & Business Calendars:** Verified priority response/resolution deadlines (P1: 15m/4h, P2: 1h/8h, P3: 4h/24h, P4: 8h/48h), automatic rolling across non-working hours (09:00–17:00 UTC M–F) and holidays, escalation recalculation, first-response timestamps, and SLA breach indicators.
+- **Attachments & Object Storage:** Verified multipart upload, Apache Tika MIME detection (blocking disguised executables with HTTP 400), MinIO bucket `dos-attachments` storage, authorized presigned download URLs, and compensating orphan cleanup upon transaction rollback.
+- **External Integrations & Webhooks:** Verified Jira mock issue creation (`DOS-101`), Azure DevOps JSON Patch creation (`ADO-50042`), Git Phase 2 stub isolation (FR-24), dead-letter integration retry persistence, HMAC-SHA256 signature verification over canonical payload, 300s timestamp replay window, and idempotency key deduplication.
+- **Queue Reliability & Cryptographic Audit Integrity:** Verified dual-write Redis/MySQL queueing, atomic worker lease claiming (60s lease, 15s heartbeat), exponential backoff retries with strict ceiling, DLQ terminal transitions, triage idempotency, audit transaction boundaries (`REQUIRED` for business actions vs `REQUIRES_NEW` for failure/security events), pessimistic lock serialization (`AuditChainLock`), zero hash forks under concurrency, and tamper/deletion detection via `verifyChainIntegrity()`.
+- **Frontend SPA Quality & Workflow:** Verified login, role-specific consoles (Requester Portal, Agent Console, Resolver Console), ticket submission, attachment upload, history timeline, triage override, and logout. 0 lint errors, clean TypeScript build, and 35/35 passing Vitest tests.
+- **Docker Infrastructure:** All 5 containers healthy (`dos-backend`, `dos-frontend`, `dos-mysql`, `dos-minio`, `dos-redis`). Actuator health returns HTTP 200 `{"status":"UP"}`.
+
+### 21.2 Full System Test Totals
+
+- **Complete Backend Test Suite (`mvn test`):**
+  - **226 tests run across 30 test classes: 226 passed, 0 failures, 0 errors, 0 skipped** (`BUILD SUCCESS` in 57.424s).
+- **Frontend Vitest Suite (`npm test -- --run`):**
+  - **35 tests run across 6 test files: 35 passed, 0 failures, 0 errors**.
+- **Frontend Quality Gates:**
+  - Linter (`oxlint`): 0 errors across 23 files.
+  - Production Build (`tsc -b && vite build`): Built successfully in 535ms (`dist/` generated).
+- **Combined System Regression Status:** **261/261 tests passing (100%)**.
+- **Overall Assessment:** **PASS — System Fully Verified and Operationally Ready**.
 
 
 

@@ -194,6 +194,7 @@ export const TicketAttachmentsView: React.FC<TicketAttachmentsViewProps> = ({
 
               {error && (
                 <div
+                  role="alert"
                   data-testid={`attachment-error-${att.id}`}
                   style={{
                     display: 'flex',

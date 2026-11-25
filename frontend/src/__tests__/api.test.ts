@@ -179,4 +179,61 @@ describe('ApiService Axios Interceptors & Automatic Token Refresh', () => {
     expect(service.getToken()).toBeNull();
     expect(authFailureSpy).toHaveBeenCalled();
   });
+
+  describe('Attachment Download Methods', () => {
+    it('downloads attachment via Axios with blob responseType, creates and revokes object URL', async () => {
+      const service = new ApiService(mockAxiosInstance);
+      const mockBlobData = new ArrayBuffer(8);
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: mockBlobData,
+        headers: { 'content-type': 'image/png' },
+      });
+
+      const mockCreateObjectURL = vi.fn().mockReturnValue('blob:http://localhost/test-url');
+      const mockRevokeObjectURL = vi.fn();
+      window.URL.createObjectURL = mockCreateObjectURL;
+      window.URL.revokeObjectURL = mockRevokeObjectURL;
+
+      const clickSpy = vi.fn();
+      const appendChildSpy = vi.spyOn(document.body, 'appendChild');
+      const removeChildSpy = vi.spyOn(document.body, 'removeChild');
+
+      const originalCreateElement = document.createElement.bind(document);
+      vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+        const el = originalCreateElement(tagName);
+        if (tagName === 'a') {
+          el.click = clickSpy;
+        }
+        return el;
+      });
+
+      await service.downloadAttachment(42, 'test_screenshot.png');
+
+      expect(mockAxiosInstance.get).toHaveBeenCalledWith('/attachments/42/download', {
+        responseType: 'blob',
+      });
+      expect(mockCreateObjectURL).toHaveBeenCalled();
+      expect(clickSpy).toHaveBeenCalled();
+      expect(appendChildSpy).toHaveBeenCalled();
+      expect(removeChildSpy).toHaveBeenCalled();
+      expect(mockRevokeObjectURL).toHaveBeenCalledWith('blob:http://localhost/test-url');
+    });
+
+    it('downloads attachment via relative download URL with fallback method', async () => {
+      const service = new ApiService(mockAxiosInstance);
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: new ArrayBuffer(4),
+        headers: { 'content-type': 'image/jpeg' },
+      });
+
+      window.URL.createObjectURL = vi.fn().mockReturnValue('blob:http://localhost/url-2');
+      window.URL.revokeObjectURL = vi.fn();
+
+      await service.downloadAttachmentByUrl('/api/v1/attachments/download?key=tickets/1/img.jpg', 'img.jpg');
+
+      expect(mockAxiosInstance.get).toHaveBeenCalledWith('/attachments/download?key=tickets/1/img.jpg', {
+        responseType: 'blob',
+      });
+    });
+  });
 });

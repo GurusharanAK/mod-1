@@ -129,7 +129,7 @@ class ManualTriageIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(overrideRequest)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status", is("TRIAGED")))
+                .andExpect(jsonPath("$.status", is("ASSIGNMENT_PENDING")))
                 .andExpect(jsonPath("$.priority", is("P2")));
 
         // Verify audit details endpoint reflects the override (FR-09, FR-10)
@@ -174,6 +174,6 @@ class ManualTriageIntegrationTest {
         mockMvc.perform(post("/api/v1/triage/{id}/confirm", ticket.getId())
                         .header("Authorization", agentToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status", is("TRIAGED")));
+                .andExpect(jsonPath("$.status", is("ASSIGNMENT_PENDING")));
     }
 }

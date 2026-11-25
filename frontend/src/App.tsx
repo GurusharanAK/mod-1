@@ -1,4 +1,4 @@
-﻿import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { Login } from './components/Login';
 import { Header } from './components/Header';
 import { RequesterPortal } from './components/RequesterPortal';

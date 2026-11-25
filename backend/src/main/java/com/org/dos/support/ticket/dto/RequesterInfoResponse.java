@@ -4,7 +4,7 @@ import com.org.dos.support.ticket.model.Ticket;
 
 /**
  * Immutable requester snapshot details embedded in ticket responses.
- * Traceability: FR-03
+ * Traceability: FR-03, P1 §3.1
  */
 public record RequesterInfoResponse(
         Long id,
@@ -13,8 +13,20 @@ public record RequesterInfoResponse(
         String email,
         String department,
         String location,
-        String manager
+        String manager,
+        String contactPhone
 ) {
+    public RequesterInfoResponse(
+            Long id,
+            String empId,
+            String name,
+            String email,
+            String department,
+            String location,
+            String manager) {
+        this(id, empId, name, email, department, location, manager, null);
+    }
+
     public static RequesterInfoResponse fromTicket(Ticket ticket) {
         return new RequesterInfoResponse(
                 ticket.getRequester().getId(),
@@ -23,7 +35,8 @@ public record RequesterInfoResponse(
                 ticket.getRequesterEmail(),
                 ticket.getRequesterDepartment(),
                 ticket.getRequesterLocation(),
-                ticket.getRequesterManager()
+                ticket.getRequesterManager(),
+                ticket.getRequesterPhone()
         );
     }
 }

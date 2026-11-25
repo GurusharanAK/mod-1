@@ -3,6 +3,7 @@ package com.org.dos.support.common.config;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
+import org.redisson.config.SingleServerConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -17,8 +18,8 @@ import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSeriali
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 
 /**
- * Redis and Redisson configuration for caching, distributed locking, and queues.
- * Traceability: NFR-05, NFR-15, NFR-16
+ * Redis and Redisson configuration with optional authentication password and TLS ({@code rediss://}).
+ * Traceability: NFR-05, NFR-15, NFR-16, §3.5
  */
 @Configuration
 @Profile({"!test & !local"})
@@ -31,6 +32,12 @@ public class RedisConfig {
 
     @Value("${spring.data.redis.port:6379}")
     private int redisPort;
+
+    @Value("${spring.data.redis.password:}")
+    private String redisPassword;
+
+    @Value("${spring.data.redis.ssl.enabled:false}")
+    private boolean redisSslEnabled;
 
     @Bean
     @ConditionalOnProperty(name = "spring.data.redis.enabled", havingValue = "true", matchIfMissing = true)
@@ -54,17 +61,21 @@ public class RedisConfig {
     @Bean(destroyMethod = "shutdown")
     @ConditionalOnProperty(name = "spring.data.redis.enabled", havingValue = "true", matchIfMissing = true)
     public RedissonClient redissonClient() {
+        String scheme = redisSslEnabled ? "rediss://" : "redis://";
         try {
             Config config = new Config();
-            config.useSingleServer()
-                    .setAddress("redis://" + redisHost + ":" + redisPort)
+            SingleServerConfig singleServer = config.useSingleServer()
+                    .setAddress(scheme + redisHost + ":" + redisPort)
                     .setConnectTimeout(2000)
                     .setTimeout(2000)
                     .setRetryAttempts(1);
+            if (redisPassword != null && !redisPassword.isBlank()) {
+                singleServer.setPassword(redisPassword);
+            }
             return Redisson.create(config);
         } catch (Exception e) {
-            log.warn("Could not connect to Redis at {}:{}. Distributed locking will run in fallback mode: {}",
-                    redisHost, redisPort, e.getMessage());
+            log.warn("Could not connect to Redis at {}{}:{}. Distributed locking will run in fallback mode: {}",
+                    scheme, redisHost, redisPort, e.getMessage());
             return null;
         }
     }

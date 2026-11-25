@@ -26,11 +26,18 @@ public class UserPrincipal implements UserDetails {
     private final String location;
     private final boolean active;
     private final boolean locked;
+    private final java.time.Instant tokenRevokedBefore;
     private final Collection<? extends GrantedAuthority> authorities;
 
     public UserPrincipal(Long id, String username, String password, String employeeId, String fullName,
                          String email, String department, String location, boolean active, boolean locked,
                          Collection<? extends GrantedAuthority> authorities) {
+        this(id, username, password, employeeId, fullName, email, department, location, active, locked, null, authorities);
+    }
+
+    public UserPrincipal(Long id, String username, String password, String employeeId, String fullName,
+                         String email, String department, String location, boolean active, boolean locked,
+                         java.time.Instant tokenRevokedBefore, Collection<? extends GrantedAuthority> authorities) {
         this.id = id;
         this.username = username;
         this.password = password;
@@ -41,6 +48,7 @@ public class UserPrincipal implements UserDetails {
         this.location = location;
         this.active = active;
         this.locked = locked;
+        this.tokenRevokedBefore = tokenRevokedBefore;
         this.authorities = authorities;
     }
 
@@ -60,11 +68,13 @@ public class UserPrincipal implements UserDetails {
                 user.getLocation(),
                 user.isActive(),
                 user.isLocked(),
+                user.getTokenRevokedBefore(),
                 authorities
         );
     }
 
     public Long getId() { return id; }
+    public java.time.Instant getTokenRevokedBefore() { return tokenRevokedBefore; }
     public String getEmployeeId() { return employeeId; }
     public String getFullName() { return fullName; }
     public String getEmail() { return email; }

@@ -2,6 +2,8 @@ package com.org.dos.support.sla.model;
 
 import com.org.dos.support.ticket.model.TicketPriority;
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /**
  * Priority-specific response and resolution targets within an SLA Policy.
@@ -22,6 +24,7 @@ public class SlaPolicyTarget {
     private SlaPolicy policy;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "priority", nullable = false, length = 10)
     private TicketPriority priority;
 

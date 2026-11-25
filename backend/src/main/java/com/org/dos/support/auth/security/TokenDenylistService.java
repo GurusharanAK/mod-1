@@ -1,9 +1,11 @@
 package com.org.dos.support.auth.security;
 
+import java.time.Instant;
+
 /**
- * Service interface managing instant token revocation via denylist.
- * Guarantees immediate revocation (< 1 minute).
- * Traceability: FR-40, NFR-17
+ * Service interface managing instant token revocation via denylist and per-user
+ * {@code tokenRevokedBefore} watermarks.
+ * Traceability: FR-40, NFR-17, §3.2
  */
 public interface TokenDenylistService {
 
@@ -16,4 +18,17 @@ public interface TokenDenylistService {
      * Check if a token identified by its JTI has been revoked.
      */
     boolean isRevoked(String tokenId);
+
+    /**
+     * Record a user-level revocation watermark so all JWTs issued at or before {@code revokedBefore} are rejected.
+     */
+    default void revokeUserTokensBefore(Long userId, Instant revokedBefore) {
+    }
+
+    /**
+     * Check if a user's JWT issued at {@code issuedAt} is invalidated by a user-level revocation watermark.
+     */
+    default boolean isUserTokenRevoked(Long userId, Instant issuedAt) {
+        return false;
+    }
 }

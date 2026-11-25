@@ -53,6 +53,12 @@ class AuditHashChainIntegrationTest {
     @Autowired
     private AuditService auditService;
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private jakarta.persistence.EntityManager entityManager;
+
     private User admin;
     private User agent;
 
@@ -91,15 +97,36 @@ class AuditHashChainIntegrationTest {
         AuditLog e1 = auditService.logEvent("TICKET", "DOS-002", "CREATE", "requester", "USER", "ROLE_REQUESTER", "{\"title\":\"First\"}");
         AuditLog e2 = auditService.logEvent("TICKET", "DOS-002", "UPDATE", "agent", "USER", "ROLE_SUPPORT_AGENT", "{\"title\":\"Second\"}");
 
-        // Tamper with e1 in the database (simulating out-of-band malicious modification)
-        AuditLog persistedE1 = auditRepository.findById(e1.getId()).orElseThrow();
-        persistedE1.setCurrentHash("baaaaaad00000000000000000000000000000000000000000000000000000000");
-        auditRepository.saveAndFlush(persistedE1);
+        // Tamper with e1 in the database (simulating out-of-band malicious modification bypassing @Immutable)
+        entityManager.flush();
+        jdbcTemplate.update(
+                "UPDATE audit_log SET current_hash = ? WHERE id = ?",
+                "baaaaaad00000000000000000000000000000000000000000000000000000000",
+                e1.getId()
+        );
+        entityManager.clear();
 
         AuditVerificationResponse verification = auditService.verifyChainIntegrity();
         assertFalse(verification.isChainValid());
         assertEquals(e1.getId(), verification.brokenAtId());
         assertTrue(verification.message().contains("tampering detected") || verification.message().contains("mismatch"));
+    }
+
+    @Test
+    @DisplayName("NFR-06: Deleting an intermediate audit record breaks chain continuity and pinpoints broken link ID")
+    void shouldDetectAuditRecordDeletion() {
+        AuditLog e1 = auditService.logEvent("TICKET", "DOS-DEL-01", "CREATE", "requester", "USER", "ROLE_REQUESTER", "{\"title\":\"E1\"}");
+        AuditLog e2 = auditService.logEvent("TICKET", "DOS-DEL-01", "UPDATE", "agent", "USER", "ROLE_SUPPORT_AGENT", "{\"title\":\"E2\"}");
+        AuditLog e3 = auditService.logEvent("TICKET", "DOS-DEL-01", "RESOLVE", "resolver", "USER", "ROLE_RESOLVER", "{\"title\":\"E3\"}");
+
+        // Delete intermediate entry e2
+        auditRepository.deleteById(e2.getId());
+        auditRepository.flush();
+
+        AuditVerificationResponse verification = auditService.verifyChainIntegrity();
+        assertFalse(verification.isChainValid(), "Chain must be invalid after intermediate record deletion");
+        assertEquals(e3.getId(), verification.brokenAtId(), "Chain break must be detected at e3 because its previousHash pointed to deleted e2");
+        assertTrue(verification.message().contains("previous hash mismatch") || verification.message().contains("broken"));
     }
 
     @Test

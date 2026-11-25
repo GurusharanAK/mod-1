@@ -4,14 +4,14 @@ services:
     container_name: dos-mysql
     restart: always
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_password}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-dos_support}
-      MYSQL_USER: ${MYSQL_USER:-dos_user}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-dos_password}
+      MYSQL_USER: ${MYSQL_USER:?MYSQL_USER must be set}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD must be set}
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "dos_user", "-pdos_password" ]
+      test: [ "CMD-SHELL", "mysqladmin ping -h localhost -u $$MYSQL_USER -p$$MYSQL_PASSWORD" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -23,7 +23,9 @@ services:
     image: redis:7-alpine
     container_name: dos-redis
     restart: always
-    command: [ "redis-server", "--appendonly", "yes" ]
+    command: [ "redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set}" ]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
     volumes:
       - redis_data:/data
     healthcheck:
@@ -40,8 +42,8 @@ services:
     restart: always
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:?S3_ACCESS_KEY must be set}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?S3_SECRET_KEY must be set}
     volumes:
       - minio_data:/data
     healthcheck:
@@ -75,20 +77,22 @@ services:
       SPRING_PROFILES_ACTIVE: prod
       STORAGE_TYPE: s3
       DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-dos_support}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
-      DB_USER: ${MYSQL_USER:-dos_user}
-      DB_PASSWORD: ${MYSQL_PASSWORD:-dos_password}
+      DB_USER: ${MYSQL_USER:?MYSQL_USER must be set}
+      DB_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD must be set}
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
       S3_ENDPOINT: http://minio:9000
       S3_REGION: ${S3_REGION:-us-east-1}
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
-      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?S3_ACCESS_KEY must be set}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY must be set}
       S3_BUCKET: ${S3_BUCKET:-dos-attachments}
-      JWT_SECRET: ${JWT_SECRET:-c2VjdXJlX2p3dF9zZWNyZXRfa2V5X2Zvcl9kb3Nfc3VwcG9ydF9idWdfcmFpc2luZ19hcHBsaWNhdGlvbl8yMDI2IQ==}
-      ASSIGNMENT_WEBHOOK_SECRET: ${ASSIGNMENT_WEBHOOK_SECRET:-dos-assignment-webhook-default-secret-2026}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      ASSIGNMENT_WEBHOOK_SECRET: ${ASSIGNMENT_WEBHOOK_SECRET:?ASSIGNMENT_WEBHOOK_SECRET must be set}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost,http://localhost:80}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       DOS_AI_API_KEY: ${ANTHROPIC_API_KEY:-}
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
     healthcheck:
       test: [ "CMD-SHELL", "wget -q --spider http://localhost:8080/actuator/health || exit 1" ]
       interval: 10s

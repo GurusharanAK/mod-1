@@ -64,6 +64,24 @@ class TicketSubmissionIntegrationTest {
     private TicketAttachmentRepository attachmentRepository;
 
     @Autowired
+    private com.org.dos.support.triage.repository.TicketAiOverrideRepository aiOverrideRepository;
+
+    @Autowired
+    private com.org.dos.support.triage.repository.TicketAiTriageRepository triageRepository;
+
+    @Autowired
+    private com.org.dos.support.ticket.repository.TicketStatusHistoryRepository historyRepository;
+
+    @Autowired
+    private com.org.dos.support.integration.repository.TicketAssignmentHistoryRepository assignmentHistoryRepository;
+
+    @Autowired
+    private com.org.dos.support.integration.repository.FailedIntegrationRepository failedIntegrationRepository;
+
+    @Autowired
+    private com.org.dos.support.integration.repository.IntegrationLinkRepository linkRepository;
+
+    @Autowired
     private JobQueueBackupRepository jobQueueBackupRepository;
 
     @Autowired
@@ -81,7 +99,13 @@ class TicketSubmissionIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        failedIntegrationRepository.deleteAll();
+        linkRepository.deleteAll();
+        assignmentHistoryRepository.deleteAll();
         attachmentRepository.deleteAll();
+        aiOverrideRepository.deleteAll();
+        triageRepository.deleteAll();
+        historyRepository.deleteAll();
         ticketRepository.deleteAll();
         jobQueueBackupRepository.deleteAll();
         refreshTokenRepository.deleteAll();
@@ -123,7 +147,7 @@ class TicketSubmissionIntegrationTest {
                 .andExpect(jsonPath("$.id").isNumber())
                 .andExpect(jsonPath("$.ticketNumber", matchesPattern("^DOS-\\d{8}-\\d{4}$")))
                 .andExpect(jsonPath("$.version", is(0))) // NFR-14: Optimistic locking version
-                .andExpect(jsonPath("$.status", is("NEW")))
+                .andExpect(jsonPath("$.status", is("SUBMITTED")))
                 .andExpect(jsonPath("$.title", is("VPN disconnects frequently")))
                 .andExpect(jsonPath("$.submissionType", is("BUG")))
                 // FR-03: Auto-associated immutable requester attributes
@@ -135,8 +159,10 @@ class TicketSubmissionIntegrationTest {
                 .andExpect(jsonPath("$.requester.manager", is("Sarah Connor")))
                 .andExpect(jsonPath("$.attachments", hasSize(0)));
 
-        // NFR-16: Verify dual-write async backup entry in MySQL
-        List<JobQueueBackup> backupJobs = jobQueueBackupRepository.findAll();
+        // NFR-16: Verify dual-write async backup entry in MySQL for triage queue
+        List<JobQueueBackup> backupJobs = jobQueueBackupRepository.findAll().stream()
+                .filter(j -> "queue:ticket:triage".equals(j.getQueueName()))
+                .toList();
         assertEquals(1, backupJobs.size());
         JobQueueBackup backup = backupJobs.get(0);
         assertEquals("queue:ticket:triage", backup.getQueueName());
@@ -228,7 +254,7 @@ class TicketSubmissionIntegrationTest {
         TicketSubmitRequest ticketRequest = new TicketSubmitRequest(
                 "Text-only ticket sent via multipart form",
                 "Multipart payload containing only the ticket JSON part",
-                TicketType.SERVICE_REQUEST,
+                TicketType.REQUEST,
                 "IT Helpdesk",
                 "Laptop Access"
         );
@@ -308,7 +334,7 @@ class TicketSubmissionIntegrationTest {
     void shouldRetrieveMyTickets() throws Exception {
         Ticket t1 = new Ticket("DOS-20261019-0001", "Ticket 1", "Desc 1", TicketType.BUG,
                 requesterUser, "EMP-00123", "John Doe", "john.doe@company.com", "Engineering", "Bangalore-HQ", null);
-        Ticket t2 = new Ticket("DOS-20261019-0002", "Ticket 2", "Desc 2", TicketType.SERVICE_REQUEST,
+        Ticket t2 = new Ticket("DOS-20261019-0002", "Ticket 2", "Desc 2", TicketType.REQUEST,
                 requesterUser, "EMP-00123", "John Doe", "john.doe@company.com", "Engineering", "Bangalore-HQ", null);
         ticketRepository.saveAll(List.of(t1, t2));
 

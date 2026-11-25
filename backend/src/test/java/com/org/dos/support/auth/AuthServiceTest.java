@@ -135,7 +135,7 @@ class AuthServiceTest {
         String tokenHash = AuthService.hashToken(rawToken);
 
         RefreshToken currentToken = new RefreshToken(testUser, tokenHash, Instant.now().plusSeconds(3600));
-        when(refreshTokenRepository.findByTokenHash(tokenHash)).thenReturn(Optional.of(currentToken));
+        when(refreshTokenRepository.findByTokenHashForUpdate(tokenHash)).thenReturn(Optional.of(currentToken));
         when(tokenProvider.generateRefreshToken()).thenReturn("new-rotated-token");
         when(tokenProvider.generateAccessToken(testUser)).thenReturn("new-jwt-access-token");
 
@@ -159,7 +159,7 @@ class AuthServiceTest {
         RefreshToken spentToken = new RefreshToken(testUser, tokenHash, Instant.now().plusSeconds(3600));
         spentToken.revoke("subsequent-token-hash");
 
-        when(refreshTokenRepository.findByTokenHash(tokenHash)).thenReturn(Optional.of(spentToken));
+        when(refreshTokenRepository.findByTokenHashForUpdate(tokenHash)).thenReturn(Optional.of(spentToken));
 
         BusinessException ex = assertThrows(BusinessException.class, () -> authService.refreshAccessToken(rawToken));
         assertEquals(ErrorCode.REFRESH_TOKEN_REUSED, ex.getErrorCode());

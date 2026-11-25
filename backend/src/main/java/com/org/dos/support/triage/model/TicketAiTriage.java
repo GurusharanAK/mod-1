@@ -4,6 +4,8 @@ import com.org.dos.support.ticket.model.Ticket;
 import com.org.dos.support.ticket.model.TicketPriority;
 import com.org.dos.support.ticket.model.TicketType;
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.time.Instant;
 
@@ -24,17 +26,22 @@ public class TicketAiTriage {
     private Ticket ticket;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "recommended_type", nullable = false, length = 50)
     private TicketType recommendedType;
 
     @Column(name = "recommended_category", nullable = false, length = 100)
     private String recommendedCategory;
 
+    @Column(name = "recommended_affected_service", length = 100)
+    private String recommendedAffectedService;
+
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "recommended_department_id", nullable = false)
     private Department recommendedDepartment;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "recommended_priority", nullable = false, length = 10)
     private TicketPriority recommendedPriority;
 
@@ -85,9 +92,31 @@ public class TicketAiTriage {
             String promptVersion,
             String rawResponseJson,
             boolean isAutoApplied) {
+        this(ticket, recommendedType, recommendedCategory, null, recommendedDepartment,
+                recommendedPriority, confidenceScore, rationale, extractedSymptoms,
+                urgencyIndicators, keywords, modelVersion, promptVersion, rawResponseJson, isAutoApplied);
+    }
+
+    public TicketAiTriage(
+            Ticket ticket,
+            TicketType recommendedType,
+            String recommendedCategory,
+            String recommendedAffectedService,
+            Department recommendedDepartment,
+            TicketPriority recommendedPriority,
+            BigDecimal confidenceScore,
+            String rationale,
+            String extractedSymptoms,
+            String urgencyIndicators,
+            String keywords,
+            String modelVersion,
+            String promptVersion,
+            String rawResponseJson,
+            boolean isAutoApplied) {
         this.ticket = ticket;
         this.recommendedType = recommendedType;
         this.recommendedCategory = recommendedCategory;
+        this.recommendedAffectedService = recommendedAffectedService;
         this.recommendedDepartment = recommendedDepartment;
         this.recommendedPriority = recommendedPriority;
         this.confidenceScore = confidenceScore;
@@ -113,6 +142,9 @@ public class TicketAiTriage {
 
     public String getRecommendedCategory() { return recommendedCategory; }
     public void setRecommendedCategory(String recommendedCategory) { this.recommendedCategory = recommendedCategory; }
+
+    public String getRecommendedAffectedService() { return recommendedAffectedService; }
+    public void setRecommendedAffectedService(String recommendedAffectedService) { this.recommendedAffectedService = recommendedAffectedService; }
 
     public Department getRecommendedDepartment() { return recommendedDepartment; }
     public void setRecommendedDepartment(Department recommendedDepartment) { this.recommendedDepartment = recommendedDepartment; }

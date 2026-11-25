@@ -16,6 +16,8 @@ public interface AuditLogRepository extends JpaRepository<AuditLog, Long> {
 
     List<AuditLog> findAllByOrderByIdAsc();
 
+    Page<AuditLog> findAllByOrderByIdAsc(Pageable pageable);
+
     Page<AuditLog> findByEntityType(String entityType, Pageable pageable);
 
     Page<AuditLog> findByEntityTypeAndEntityId(String entityType, String entityId, Pageable pageable);

@@ -1,5 +1,6 @@
 package com.org.dos.support.auth.api;
 
+import com.org.dos.support.auth.dto.ChangePasswordRequest;
 import com.org.dos.support.auth.dto.LoginRequest;
 import com.org.dos.support.auth.dto.TokenResponse;
 import com.org.dos.support.auth.dto.UserProfileResponse;
@@ -90,6 +91,20 @@ public class AuthController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/change-password")
+    @Operation(summary = "Change current user's password and revoke all active sessions")
+    public ResponseEntity<Void> changePassword(
+            @Valid @RequestBody ChangePasswordRequest changeRequest,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        UserPrincipal principal = userContext.getCurrentUser()
+                .orElseThrow(() -> new BusinessException(ErrorCode.ACCESS_DENIED, "Not authenticated"));
+
+        authService.changePassword(principal.getUsername(), changeRequest.currentPassword(), changeRequest.newPassword());
+        clearRefreshTokenCookie(request, response);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/me")
     @Operation(summary = "Get current authenticated user profile")
     public ResponseEntity<UserProfileResponse> getCurrentUser() {
@@ -137,6 +152,15 @@ public class AuthController {
                 .maxAge(maxAgeSeconds)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+
+        ResponseCookie xsrfCookie = ResponseCookie.from("XSRF-TOKEN", java.util.UUID.randomUUID().toString())
+                .httpOnly(false)
+                .secure(isSecure(request))
+                .sameSite(cookieSameSite)
+                .path("/")
+                .maxAge(maxAgeSeconds)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, xsrfCookie.toString());
     }
 
     private void clearRefreshTokenCookie(HttpServletRequest request, HttpServletResponse response) {
@@ -148,6 +172,15 @@ public class AuthController {
                 .maxAge(0)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+
+        ResponseCookie xsrfCookie = ResponseCookie.from("XSRF-TOKEN", "")
+                .httpOnly(false)
+                .secure(isSecure(request))
+                .sameSite(cookieSameSite)
+                .path("/")
+                .maxAge(0)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, xsrfCookie.toString());
     }
 
     private String extractCookie(HttpServletRequest request, String name) {

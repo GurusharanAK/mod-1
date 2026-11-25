@@ -31,4 +31,12 @@ public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecif
     long countByTicketNumberPrefix(@Param("prefix") String prefix);
 
     java.util.List<Ticket> findByStatusIn(java.util.Collection<TicketStatus> statuses);
+
+    Page<Ticket> findByStatusIn(java.util.Collection<TicketStatus> statuses, Pageable pageable);
+
+    java.util.List<Ticket> findByStatusAndAutoClosureDeadlineLessThanEqual(TicketStatus status, java.time.Instant deadline);
+
+    java.util.List<Ticket> findByStatusAndPendingRequesterSinceLessThanEqual(TicketStatus status, java.time.Instant threshold);
+
+    java.util.List<Ticket> findByStatusAndClosedAtLessThanEqual(TicketStatus status, java.time.Instant closedBefore);
 }

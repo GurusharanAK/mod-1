@@ -1,11 +1,14 @@
 server:
   port: 8080
+  shutdown: graceful
   servlet:
     context-path: /
 
 spring:
   application:
     name: dos-support-module01
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
   profiles:
     active: dev
 
@@ -40,6 +43,9 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      ssl:
+        enabled: ${REDIS_SSL:false}
       timeout: 3000ms
 
   servlet:
@@ -49,24 +55,51 @@ spring:
 
 # Redisson Configuration (NFR-15)
 redisson:
-  address: "redis://${REDIS_HOST:localhost}:${REDIS_PORT:6379}"
+  address: "${REDIS_SCHEME:redis}://${REDIS_HOST:localhost}:${REDIS_PORT:6379}"
 
-# Module 01 Specific Security & Business Configurations (FR-38, FR-39, FR-40, NFR-17)
+# Module 01 Specific Security & Business Configurations (FR-38, FR-39, FR-40, NFR-17, SEC-01, SEC-03, SEC-05)
 dos:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:}
   auth:
-    jwt-secret: ${JWT_SECRET:c2VjdXJlX2p3dF9zZWNyZXRfa2V5X2Zvcl9kb3Nfc3VwcG9ydF9idWdfcmFpc2luZ19hcHBsaWNhdGlvbl8yMDI2IQ==}
+    jwt-secret: ${JWT_SECRET:}
+    jwt-secrets: ${JWT_SECRETS:}
     access-token-expiration-ms: 900000      # 15 minutes (FR-39)
     refresh-token-expiration-ms: 604800000  # 7 days (FR-39)
     max-failed-attempts: 5                  # Lockout after 5 failed logins (OQ-17)
     lockout-duration-ms: 900000             # 15 minutes lockout window
     cookie-secure: ${COOKIE_SECURE:false}
     cookie-same-site: ${COOKIE_SAME_SITE:Strict}
+    bootstrap-admin:
+      enabled: ${BOOTSTRAP_ADMIN_ENABLED:false}
+      username: ${BOOTSTRAP_ADMIN_USERNAME:}
+      password: ${BOOTSTRAP_ADMIN_PASSWORD:}
   integrations:
+    conflict-strategy: ${INTEGRATION_CONFLICT_STRATEGY:MODULE_01_WINS}
     assignment:
+      base-url: ${ASSIGNMENT_BASE_URL:http://localhost:8089/assignment}
+      mock-enabled: ${ASSIGNMENT_MOCK_ENABLED:true}
+      api-token: ${ASSIGNMENT_API_TOKEN:}
       webhook:
-        secret: ${ASSIGNMENT_WEBHOOK_SECRET:dos-assignment-webhook-default-secret-2026}
+        secret: ${ASSIGNMENT_WEBHOOK_SECRET:}
         timestamp-tolerance-seconds: ${ASSIGNMENT_WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS:300}
         signature-verification-enabled: ${ASSIGNMENT_WEBHOOK_SIGNATURE_VERIFICATION_ENABLED:true}
+    jira:
+      base-url: ${JIRA_BASE_URL:http://localhost:8088/jira}
+      mock-enabled: ${JIRA_MOCK_ENABLED:true}
+      auth-token: ${JIRA_AUTH_TOKEN:}
+      webhook:
+        secret: ${JIRA_WEBHOOK_SECRET:}
+    ado:
+      base-url: ${ADO_BASE_URL:http://localhost:8087/ado}
+      mock-enabled: ${ADO_MOCK_ENABLED:true}
+      pat: ${ADO_PAT:}
+      webhook:
+        secret: ${ADO_WEBHOOK_SECRET:}
+  app:
+    public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost}
+  notifications:
+    mail-from: ${MAIL_FROM:noreply@dos.local}
   storage:
     type: ${STORAGE_TYPE:local}
     local-dir: ${LOCAL_STORAGE_DIR:target/storage/attachments}
@@ -93,11 +126,20 @@ dos:
       - image/jpeg
       - image/gif
       - image/webp
+  queue:
+    lease-duration-seconds: ${QUEUE_LEASE_DURATION_SECONDS:60}
+    heartbeat-interval-seconds: ${QUEUE_HEARTBEAT_INTERVAL_SECONDS:15}
+    max-retries: ${QUEUE_MAX_RETRIES:3}
+    retry-initial-delay-seconds: ${QUEUE_RETRY_INITIAL_DELAY_SECONDS:5}
+    retry-max-delay-seconds: ${QUEUE_RETRY_MAX_DELAY_SECONDS:300}
+    retry-backoff-multiplier: ${QUEUE_RETRY_BACKOFF_MULTIPLIER:2.0}
 
 app:
   sla:
     scheduler-enabled: true                 # FR-15, FR-16 - SLA evaluation scheduler
     sweep-interval-ms: 60000               # 1-minute sweep interval (FR-15, OQ-02)
+  retention:
+    scheduler-enabled: true                 # NFR-11 - data retention scheduler
 
 # Actuator & Observability (NFR-09)
 management:
@@ -108,10 +150,13 @@ management:
   endpoint:
     health:
       show-details: always
-  metrics:
-    export:
-      prometheus:
+  prometheus:
+    metrics:
+      export:
         enabled: true
+  metrics:
+    tags:
+      application: dos-support-module01
 
 # SpringDoc OpenAPI Configuration (NFR-08)
 springdoc:
@@ -127,6 +172,27 @@ spring:
   config:
     activate:
       on-profile: prod
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
 dos:
   storage:
     type: ${STORAGE_TYPE:s3}
+  integrations:
+    assignment:
+      mock-enabled: ${ASSIGNMENT_MOCK_ENABLED:false}
+    jira:
+      mock-enabled: ${JIRA_MOCK_ENABLED:false}
+    ado:
+      mock-enabled: ${ADO_MOCK_ENABLED:false}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus
+  endpoint:
+    health:
+      show-details: never

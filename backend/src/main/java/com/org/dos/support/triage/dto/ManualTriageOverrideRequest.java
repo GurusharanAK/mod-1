@@ -1,6 +1,7 @@
 package com.org.dos.support.triage.dto;
 
 import com.org.dos.support.ticket.model.TicketPriority;
+import com.org.dos.support.ticket.model.TicketType;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -23,5 +24,16 @@ public record ManualTriageOverrideRequest(
 
         @NotBlank(message = "Override reason is mandatory for auditability (FR-10)")
         @Size(max = 500, message = "Override reason cannot exceed 500 characters")
-        String overrideReason
-) {}
+        String overrideReason,
+
+        TicketType submissionType
+) {
+    public ManualTriageOverrideRequest(
+            Long departmentId,
+            TicketPriority priority,
+            String category,
+            String affectedService,
+            String overrideReason) {
+        this(departmentId, priority, category, affectedService, overrideReason, null);
+    }
+}

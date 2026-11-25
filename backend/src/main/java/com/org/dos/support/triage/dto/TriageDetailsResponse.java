@@ -11,13 +11,14 @@ import java.util.List;
 
 /**
  * Representation of AI triage outcome and override history.
- * Traceability: FR-09, FR-10
+ * Traceability: FR-09, FR-10, P1 §3.2
  */
 public record TriageDetailsResponse(
         Long ticketId,
         String ticketNumber,
         TicketType recommendedType,
         String recommendedCategory,
+        String recommendedAffectedService,
         Long recommendedDepartmentId,
         String recommendedDepartmentName,
         TicketPriority recommendedPriority,
@@ -42,6 +43,7 @@ public record TriageDetailsResponse(
                 triage.getTicket().getTicketNumber(),
                 triage.getRecommendedType(),
                 triage.getRecommendedCategory(),
+                triage.getRecommendedAffectedService(),
                 triage.getRecommendedDepartment().getId(),
                 triage.getRecommendedDepartment().getName(),
                 triage.getRecommendedPriority(),

@@ -12,17 +12,18 @@ import com.org.dos.support.integration.jira.service.JiraService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 /**
- * Controller for Jira engineering tool integration.
- * Traceability: FR-22, §8
+ * Controller for Jira engineering tool integration (create, link existing, outbound sync).
+ * Traceability: FR-22, §8, P1 §3.4
  */
 @RestController
 @RequestMapping("/api/v1/integrations/jira")
-@Tag(name = "Jira Integrations", description = "Create and link engineering issues in Jira")
+@Tag(name = "Jira Integrations", description = "Create, link, and synchronize engineering issues in Jira")
 public class JiraIntegrationController {
 
     private final JiraService jiraService;
@@ -44,10 +45,25 @@ public class JiraIntegrationController {
     public ResponseEntity<JiraIssueResponse> createJiraIssue(
             @PathVariable Long ticketId,
             @Valid @RequestBody CreateJiraIssueRequest request) {
+        return ResponseEntity.ok(jiraService.createOrLinkIssue(ticketId, request, getCurrentUser()));
+    }
 
-        User actor = getCurrentUser();
-        JiraIssueResponse response = jiraService.createOrLinkIssue(ticketId, request, actor);
-        return ResponseEntity.ok(response);
+    @PostMapping("/{ticketId}/link")
+    @PreAuthorize("hasAnyRole('SUPPORT_AGENT', 'RESOLVER', 'ADMINISTRATOR')")
+    @Operation(summary = "Link an existing Jira issue to a ticket")
+    public ResponseEntity<JiraIssueResponse> linkExistingJiraIssue(
+            @PathVariable Long ticketId,
+            @Valid @RequestBody LinkJiraIssueRequest request) {
+        return ResponseEntity.ok(jiraService.linkExistingIssue(
+                ticketId, request.externalKey(), request.externalUrl(), getCurrentUser()));
+    }
+
+    @PostMapping("/{ticketId}/sync")
+    @PreAuthorize("hasAnyRole('SUPPORT_AGENT', 'RESOLVER', 'ADMINISTRATOR')")
+    @Operation(summary = "Synchronize ticket status to linked Jira issue")
+    public ResponseEntity<Void> syncJiraStatus(@PathVariable Long ticketId) {
+        jiraService.syncStatusToExternal(ticketId, getCurrentUser());
+        return ResponseEntity.noContent().build();
     }
 
     private User getCurrentUser() {
@@ -56,4 +72,9 @@ public class JiraIntegrationController {
         return userRepository.findById(principal.getId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND, "User not found"));
     }
+
+    public record LinkJiraIssueRequest(
+            @NotBlank(message = "External Jira key is required") String externalKey,
+            String externalUrl
+    ) {}
 }

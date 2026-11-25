@@ -109,7 +109,7 @@ class AssignmentIntegrationTest {
                 requester.getLocation(),
                 requester.getManagerName()
         );
-        ticket.setStatus(TicketStatus.TRIAGED);
+        ticket.setStatus(TicketStatus.CLASSIFIED);
         ticket.setPriority(TicketPriority.P2);
         ticket = ticketRepository.save(ticket);
     }

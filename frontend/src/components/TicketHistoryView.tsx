@@ -72,10 +72,11 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
   const getStatusBadgeClass = (status: string | null | undefined): string => {
     if (!status) return 'badge-secondary';
     switch (status) {
-      case 'NEW':
       case 'SUBMITTED':
+      case 'TRIAGE':
         return 'badge-info';
-      case 'TRIAGED':
+      case 'CLASSIFIED':
+      case 'ASSIGNMENT_PENDING':
       case 'ASSIGNED':
       case 'IN_PROGRESS':
         return 'badge-primary';
@@ -83,7 +84,6 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
       case 'MANUAL_TRIAGE':
         return 'badge-warning';
       case 'RESOLVED':
-      case 'CONFIRMED':
       case 'CLOSED':
         return 'badge-success';
       case 'CANCELLED':
@@ -144,8 +144,8 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
         >
           <RefreshCw
             size={12}
-            className={isLoading ? 'spin-animation' : ''}
-            style={{ animation: isLoading ? 'spin 1s linear infinite' : 'none' }}
+            className={isLoading ? 'spin' : ''}
+            aria-hidden="true"
           />
           Refresh
         </button>
@@ -166,7 +166,8 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
         >
           <RefreshCw
             size={16}
-            style={{ animation: 'spin 1s linear infinite' }}
+            className="spin"
+            aria-hidden="true"
           />
           <span>Loading transition history...</span>
         </div>
@@ -174,6 +175,7 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
 
       {!isLoading && errorMessage && (
         <div
+          role="alert"
           data-testid="history-error"
           style={{
             display: 'flex',

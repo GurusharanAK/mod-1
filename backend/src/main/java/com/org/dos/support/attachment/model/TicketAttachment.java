@@ -3,6 +3,8 @@ package com.org.dos.support.attachment.model;
 import com.org.dos.support.auth.model.User;
 import com.org.dos.support.ticket.model.Ticket;
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 /**
@@ -38,6 +40,7 @@ public class TicketAttachment {
     private String sha256Checksum;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "scan_status", nullable = false, length = 50)
     private AttachmentScanStatus scanStatus = AttachmentScanStatus.CLEAN;
 

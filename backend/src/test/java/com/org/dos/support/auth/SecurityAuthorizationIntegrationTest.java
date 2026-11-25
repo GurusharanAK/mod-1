@@ -142,7 +142,7 @@ class SecurityAuthorizationIntegrationTest {
                 alice.getLocation(),
                 alice.getManagerName()
         );
-        aliceTicket.setStatus(TicketStatus.TRIAGED);
+        aliceTicket.setStatus(TicketStatus.CLASSIFIED);
         aliceTicket.setPriority(TicketPriority.P3);
         aliceTicket = ticketRepository.save(aliceTicket);
 
@@ -150,7 +150,7 @@ class SecurityAuthorizationIntegrationTest {
                 "DOS-20261105-0002",
                 "Bob's Issue",
                 "Bob's ticket description",
-                TicketType.SERVICE_REQUEST,
+                TicketType.REQUEST,
                 bob,
                 bob.getEmployeeId(),
                 bob.getFullName(),
@@ -159,7 +159,7 @@ class SecurityAuthorizationIntegrationTest {
                 bob.getLocation(),
                 bob.getManagerName()
         );
-        bobTicket.setStatus(TicketStatus.NEW);
+        bobTicket.setStatus(TicketStatus.SUBMITTED);
         bobTicket.setPriority(TicketPriority.P4);
         bobTicket = ticketRepository.save(bobTicket);
 

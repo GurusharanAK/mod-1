@@ -47,6 +47,12 @@ class TicketTransitionIntegrationTest {
     @Autowired private RefreshTokenRepository refreshTokenRepository;
     @Autowired private TicketRepository ticketRepository;
     @Autowired private TicketStatusHistoryRepository historyRepository;
+    @Autowired private com.org.dos.support.integration.repository.TicketAssignmentHistoryRepository assignmentHistoryRepository;
+    @Autowired private com.org.dos.support.attachment.repository.TicketAttachmentRepository attachmentRepository;
+    @Autowired private com.org.dos.support.triage.repository.TicketAiOverrideRepository aiOverrideRepository;
+    @Autowired private com.org.dos.support.triage.repository.TicketAiTriageRepository triageRepository;
+    @Autowired private com.org.dos.support.integration.repository.FailedIntegrationRepository failedIntegrationRepository;
+    @Autowired private com.org.dos.support.integration.repository.IntegrationLinkRepository linkRepository;
     @Autowired private JwtTokenProvider jwtTokenProvider;
     @Autowired private PasswordEncoder passwordEncoder;
 
@@ -57,6 +63,12 @@ class TicketTransitionIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        failedIntegrationRepository.deleteAll();
+        linkRepository.deleteAll();
+        assignmentHistoryRepository.deleteAll();
+        attachmentRepository.deleteAll();
+        aiOverrideRepository.deleteAll();
+        triageRepository.deleteAll();
         historyRepository.deleteAll();
         ticketRepository.deleteAll();
         refreshTokenRepository.deleteAll();
@@ -103,22 +115,22 @@ class TicketTransitionIntegrationTest {
     // ──────────────────────────────────────────────────────────────────────────────
 
     @Test
-    @DisplayName("FR-18: Agent can transition NEW -> TRIAGED via POST /transitions returns 200 with updated status")
+    @DisplayName("FR-18: Agent can transition TRIAGE -> CLASSIFIED via POST /transitions returns 200 with updated status")
     void should_transition_new_to_triaged_via_rest() throws Exception {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
+        Ticket ticket = saveTicket(TicketStatus.TRIAGE);
 
         mockMvc.perform(post("/api/v1/tickets/{id}/transitions", ticket.getId())
                         .header("Authorization", agentToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(transitionJson(TicketStatus.TRIAGED, "AI classified successfully", null, null)))
+                        .content(transitionJson(TicketStatus.CLASSIFIED, "AI classified successfully", null, null)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status", is("TRIAGED")));
+                .andExpect(jsonPath("$.status", is("CLASSIFIED")));
     }
 
     @Test
     @DisplayName("FR-18: Illegal transition returns 400 with ILLEGAL_STATE_TRANSITION error code")
     void should_return_400_for_illegal_transition() throws Exception {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
+        Ticket ticket = saveTicket(TicketStatus.SUBMITTED);
 
         mockMvc.perform(post("/api/v1/tickets/{id}/transitions", ticket.getId())
                         .header("Authorization", agentToken)
@@ -131,18 +143,18 @@ class TicketTransitionIntegrationTest {
     @Test
     @DisplayName("FR-18: Unauthenticated request to /transitions returns 401")
     void should_return_401_for_unauthenticated_transition_request() throws Exception {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
+        Ticket ticket = saveTicket(TicketStatus.TRIAGE);
 
         mockMvc.perform(post("/api/v1/tickets/{id}/transitions", ticket.getId())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(transitionJson(TicketStatus.TRIAGED, "test", null, null)))
+                        .content(transitionJson(TicketStatus.CLASSIFIED, "test", null, null)))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
     @DisplayName("FR-18: Missing targetStatus in body returns 400 VALIDATION_FAILED")
     void should_return_400_when_target_status_missing() throws Exception {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
+        Ticket ticket = saveTicket(TicketStatus.SUBMITTED);
 
         mockMvc.perform(post("/api/v1/tickets/{id}/transitions", ticket.getId())
                         .header("Authorization", agentToken)
@@ -188,7 +200,7 @@ class TicketTransitionIntegrationTest {
     @Test
     @DisplayName("FR-34: Cancelling without reason via REST returns 400")
     void should_reject_cancellation_without_reason_via_rest() throws Exception {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
+        Ticket ticket = saveTicket(TicketStatus.SUBMITTED);
 
         mockMvc.perform(post("/api/v1/tickets/{id}/transitions", ticket.getId())
                         .header("Authorization", requesterToken)
@@ -201,7 +213,7 @@ class TicketTransitionIntegrationTest {
     @Test
     @DisplayName("FR-34: Cancelling with a reason via REST succeeds and returns CANCELLED")
     void should_cancel_ticket_with_reason_via_rest() throws Exception {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
+        Ticket ticket = saveTicket(TicketStatus.SUBMITTED);
 
         mockMvc.perform(post("/api/v1/tickets/{id}/transitions", ticket.getId())
                         .header("Authorization", requesterToken)
@@ -237,7 +249,7 @@ class TicketTransitionIntegrationTest {
     @Test
     @DisplayName("FR-13: GET /history returns empty list when no transitions occurred")
     void should_return_empty_history_for_new_ticket() throws Exception {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
+        Ticket ticket = saveTicket(TicketStatus.SUBMITTED);
 
         mockMvc.perform(get("/api/v1/tickets/{id}/history", ticket.getId())
                         .header("Authorization", agentToken))
@@ -248,13 +260,13 @@ class TicketTransitionIntegrationTest {
     @Test
     @DisplayName("FR-13: GET /history returns chronological list after one transition")
     void should_return_transition_history_after_transition() throws Exception {
-        Ticket ticket = saveTicket(TicketStatus.NEW);
+        Ticket ticket = saveTicket(TicketStatus.TRIAGE);
 
         // Execute a transition first
         mockMvc.perform(post("/api/v1/tickets/{id}/transitions", ticket.getId())
                         .header("Authorization", agentToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(transitionJson(TicketStatus.TRIAGED, "Triage complete", null, null)))
+                        .content(transitionJson(TicketStatus.CLASSIFIED, "Triage complete", null, null)))
                 .andExpect(status().isOk());
 
         // Then verify history
@@ -262,8 +274,8 @@ class TicketTransitionIntegrationTest {
                         .header("Authorization", agentToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].fromStatus", is("NEW")))
-                .andExpect(jsonPath("$[0].toStatus", is("TRIAGED")))
+                .andExpect(jsonPath("$[0].fromStatus", is("TRIAGE")))
+                .andExpect(jsonPath("$[0].toStatus", is("CLASSIFIED")))
                 .andExpect(jsonPath("$[0].actorName", notNullValue()))
                 .andExpect(jsonPath("$[0].createdAt", notNullValue()));
     }

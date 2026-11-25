@@ -2,14 +2,23 @@ package com.org.dos.support.triage.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.org.dos.support.admin.model.RoutingRule;
+import com.org.dos.support.admin.repository.RoutingRuleRepository;
+import com.org.dos.support.admin.service.DynamicConfigService;
+import com.org.dos.support.audit.service.AuditService;
 import com.org.dos.support.auth.model.User;
 import com.org.dos.support.common.error.BusinessException;
 import com.org.dos.support.common.error.ErrorCode;
+import com.org.dos.support.notification.service.NotificationService;
+import com.org.dos.support.queue.service.JobQueueService;
+import com.org.dos.support.sla.service.SlaCalculationService;
 import com.org.dos.support.ticket.dto.TicketResponse;
 import com.org.dos.support.ticket.model.Ticket;
 import com.org.dos.support.ticket.model.TicketStatus;
 import com.org.dos.support.ticket.repository.TicketRepository;
 import com.org.dos.support.ticket.service.TicketService;
+import com.org.dos.support.ticket.statemachine.TicketStateMachineService;
+import com.org.dos.support.triage.client.ClaudeTriageClient;
 import com.org.dos.support.triage.client.TriageClient;
 import com.org.dos.support.triage.dto.ManualTriageOverrideRequest;
 import com.org.dos.support.triage.dto.TriageClassificationResult;
@@ -20,28 +29,37 @@ import com.org.dos.support.triage.model.TicketAiTriage;
 import com.org.dos.support.triage.repository.DepartmentRepository;
 import com.org.dos.support.triage.repository.TicketAiOverrideRepository;
 import com.org.dos.support.triage.repository.TicketAiTriageRepository;
+import com.org.dos.support.triage.safety.PromptSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
- * Service orchestrating AI ticket triage, autonomous confidence threshold evaluation,
- * manual triage queue routing, and human agent overrides.
- * Traceability: FR-05, FR-06, FR-07, FR-08, FR-09, FR-10, FR-29, FR-31, OQ-10
+ * Service orchestrating AI ticket triage (executing external LLM HTTP calls outside DB transactions),
+ * dynamic confidence threshold evaluation, SLA matching, manual triage routing, and post-classification
+ * assignment queue dispatch.
+ * Traceability: FR-05..FR-10, FR-29, FR-31, P1 §3.2
  */
 @Service
 public class TriageService {
 
     private static final Logger log = LoggerFactory.getLogger(TriageService.class);
+    public static final String ASSIGNMENT_QUEUE = "queue:assignment:dispatch";
 
     private final TicketRepository ticketRepository;
     private final DepartmentRepository departmentRepository;
@@ -50,12 +68,24 @@ public class TriageService {
     private final TriageClient triageClient;
     private final TicketService ticketService;
     private final ObjectMapper objectMapper;
+    private final SlaCalculationService slaCalculationService;
+    private final TicketStateMachineService stateMachineService;
+    private final AuditService auditService;
+    private final DynamicConfigService dynamicConfigService;
+    private final RoutingRuleRepository routingRuleRepository;
+    private final PromptSanitizer promptSanitizer;
+    private final JobQueueService jobQueueService;
+    private final NotificationService notificationService;
+    private final TransactionTemplate transactionTemplate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.org.dos.support.common.metrics.SupportMetricsService metricsService;
 
     @Value("${dos.triage.ai.confidence-threshold:0.75}")
-    private BigDecimal confidenceThreshold;
+    private BigDecimal confidenceThreshold = new BigDecimal("0.75");
 
     @Value("${dos.triage.ai.prompt-version:v1.1.0}")
-    private String promptVersion;
+    private String promptVersion = "v1.1.0";
 
     public TriageService(
             TicketRepository ticketRepository,
@@ -64,7 +94,47 @@ public class TriageService {
             TicketAiOverrideRepository overrideRepository,
             TriageClient triageClient,
             TicketService ticketService,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            SlaCalculationService slaCalculationService) {
+        this(ticketRepository, departmentRepository, triageRepository, overrideRepository,
+                triageClient, ticketService, objectMapper, slaCalculationService,
+                null, null, null, null, null, null, null, null);
+    }
+
+    public TriageService(
+            TicketRepository ticketRepository,
+            DepartmentRepository departmentRepository,
+            TicketAiTriageRepository triageRepository,
+            TicketAiOverrideRepository overrideRepository,
+            TriageClient triageClient,
+            TicketService ticketService,
+            ObjectMapper objectMapper,
+            SlaCalculationService slaCalculationService,
+            TicketStateMachineService stateMachineService,
+            AuditService auditService) {
+        this(ticketRepository, departmentRepository, triageRepository, overrideRepository,
+                triageClient, ticketService, objectMapper, slaCalculationService,
+                stateMachineService, auditService, null, null, null, null, null, null);
+    }
+
+    @Autowired
+    public TriageService(
+            TicketRepository ticketRepository,
+            DepartmentRepository departmentRepository,
+            TicketAiTriageRepository triageRepository,
+            TicketAiOverrideRepository overrideRepository,
+            TriageClient triageClient,
+            TicketService ticketService,
+            ObjectMapper objectMapper,
+            SlaCalculationService slaCalculationService,
+            @Lazy @Autowired(required = false) TicketStateMachineService stateMachineService,
+            @Autowired(required = false) AuditService auditService,
+            @Autowired(required = false) DynamicConfigService dynamicConfigService,
+            @Autowired(required = false) RoutingRuleRepository routingRuleRepository,
+            @Autowired(required = false) PromptSanitizer promptSanitizer,
+            @Autowired(required = false) JobQueueService jobQueueService,
+            @Autowired(required = false) NotificationService notificationService,
+            @Autowired(required = false) PlatformTransactionManager transactionManager) {
         this.ticketRepository = ticketRepository;
         this.departmentRepository = departmentRepository;
         this.triageRepository = triageRepository;
@@ -72,196 +142,401 @@ public class TriageService {
         this.triageClient = triageClient;
         this.ticketService = ticketService;
         this.objectMapper = objectMapper;
+        this.slaCalculationService = slaCalculationService;
+        this.stateMachineService = stateMachineService;
+        this.auditService = auditService;
+        this.dynamicConfigService = dynamicConfigService;
+        this.routingRuleRepository = routingRuleRepository;
+        this.promptSanitizer = promptSanitizer;
+        this.jobQueueService = jobQueueService;
+        this.notificationService = notificationService;
+        this.transactionTemplate = transactionManager != null ? new TransactionTemplate(transactionManager) : null;
     }
 
     /**
-     * Executes AI triage analysis for a submitted ticket.
-     * Evaluates confidence score against the threshold (FR-29):
-     * - confidence >= 0.75: Auto-applies department/priority and transitions status to TRIAGED.
-     * - confidence < 0.75: Routes ticket to MANUAL_TRIAGE review queue (FR-31).
+     * Orchestrates AI triage in three phases:
+     * 1) Short TX: claim SUBMITTED -> TRIAGE and capture departments/routing/SLA prompt context.
+     * 2) Non-transactional external AI classification (no DB connection held).
+     * 3) Short TX: persist triage, evaluate threshold, apply SLA, and transition to ASSIGNMENT_PENDING or MANUAL_TRIAGE.
      */
-    @Transactional
     public TicketAiTriage processTicketTriage(Long ticketId) {
+        TriagePrepContext prep = inTx(() -> prepareTriage(ticketId));
+        if (prep.existingTriage() != null) {
+            return prep.existingTriage();
+        }
+        if (prep.skip()) {
+            return null;
+        }
+
+        if (prep.allowedDepartments().isEmpty()) {
+            inTx(() -> {
+                Ticket t = ticketRepository.findById(ticketId).orElseThrow();
+                transitionInternal(t, TicketStatus.MANUAL_TRIAGE, null, "AI_WORKER", "No active departments available");
+                return null;
+            });
+            return null;
+        }
+
+        long startNanos = System.nanoTime();
+        TriageClassificationResult result;
+        String errorMessage = null;
+        try {
+            if (triageClient instanceof ClaudeTriageClient claude && prep.systemPrompt() != null) {
+                result = claude.classify(prep.ticketSnapshot(), prep.allowedDepartments(), prep.systemPrompt());
+            } else {
+                result = triageClient.classify(prep.ticketSnapshot(), prep.allowedDepartments());
+            }
+        } catch (Exception e) {
+            result = null;
+            errorMessage = e.getMessage() != null ? e.getMessage() : "AI classification failed";
+            log.error("AI classification error for ticket [{}]: {}. Routing to MANUAL_TRIAGE",
+                    prep.ticketSnapshot().getTicketNumber(), errorMessage);
+        }
+
+        final TriageClassificationResult finalResult = result;
+        final String finalError = errorMessage;
+        TicketAiTriage savedTriage = inTx(() -> completeTriage(ticketId, finalResult, finalError));
+        if (metricsService != null) {
+            String outcome = finalError != null
+                    ? "FAILED"
+                    : (savedTriage != null && savedTriage.isAutoApplied() ? "AUTO_APPLIED" : "MANUAL_TRIAGE");
+            metricsService.recordAiTriage(java.time.Duration.ofNanos(System.nanoTime() - startNanos), outcome);
+        }
+        return savedTriage;
+    }
+
+    private TriagePrepContext prepareTriage(Long ticketId) {
         Ticket ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
 
-        // Idempotency check: prevent duplicate triage if ticket was already processed (F-08)
         Optional<TicketAiTriage> existingTriage = triageRepository.findByTicketId(ticketId);
         if (existingTriage.isPresent()) {
             log.info("Ticket [{}] has already been triaged. Returning existing triage record.", ticket.getTicketNumber());
+            return new TriagePrepContext(existingTriage.get(), true, null, List.of(), null);
+        }
+
+        if (ticket.getStatus() != TicketStatus.SUBMITTED && ticket.getStatus() != TicketStatus.TRIAGE) {
+            log.warn("Ticket [{}] is in status {} (not SUBMITTED/TRIAGE); skipping duplicate triage.",
+                    ticket.getTicketNumber(), ticket.getStatus());
+            return new TriagePrepContext(null, true, null, List.of(), null);
+        }
+
+        if (ticket.getStatus() == TicketStatus.SUBMITTED) {
+            ticket = transitionInternal(ticket, TicketStatus.TRIAGE, null, "AI_WORKER", "AI triage started");
+        }
+
+        List<Department> allowedDepartments = departmentRepository.findByIsActiveTrue();
+        List<RoutingRule> routingRules = routingRuleRepository != null
+                ? routingRuleRepository.findByActiveTrueOrderByPriorityOrderAsc()
+                : List.of();
+        String slaSummary = slaCalculationService.getActiveSlaSummary();
+        String systemPrompt = promptSanitizer != null
+                ? promptSanitizer.buildSystemPrompt(allowedDepartments, routingRules, slaSummary)
+                : null;
+
+        // Touch requester inside TX before returning snapshot for non-TX LLM call
+        ticket.getRequesterDepartment();
+        return new TriagePrepContext(null, false, ticket, allowedDepartments, systemPrompt);
+    }
+
+    private TicketAiTriage completeTriage(Long ticketId, TriageClassificationResult result, String errorMessage) {
+        Ticket ticket = ticketRepository.findById(ticketId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
+
+        Optional<TicketAiTriage> existingTriage = triageRepository.findByTicketId(ticketId);
+        if (existingTriage.isPresent()) {
             return existingTriage.get();
         }
-        if (ticket.getStatus() != TicketStatus.NEW) {
-            log.warn("Ticket [{}] is in status {} (not NEW); skipping duplicate triage.",
-                    ticket.getTicketNumber(), ticket.getStatus());
+
+        if (result == null) {
+            transitionInternal(ticket, TicketStatus.MANUAL_TRIAGE, null, "AI_WORKER",
+                    "AI classification error: " + errorMessage);
+            recordAudit(ticket, "AI_TRIAGE_FAILED", "AI_WORKER", "SYSTEM",
+                    Map.of("error", errorMessage != null ? errorMessage : "unknown"));
+            notifyEvent("MANUAL_TRIAGE_REQUIRED", ticket,
+                    "Manual triage required for " + ticket.getTicketNumber(),
+                    "AI triage failed: " + errorMessage);
             return null;
         }
 
         List<Department> allowedDepartments = departmentRepository.findByIsActiveTrue();
-        if (allowedDepartments.isEmpty()) {
-            log.warn("No active departments found. Routing ticket [{}] to MANUAL_TRIAGE", ticket.getTicketNumber());
-            ticket.setStatus(TicketStatus.MANUAL_TRIAGE);
-            ticketRepository.save(ticket);
-            return null;
-        }
-
-        TriageClassificationResult result;
-        try {
-            result = triageClient.classify(ticket, allowedDepartments);
-        } catch (Exception e) {
-            log.error("AI classification error for ticket [{}]: {}. Routing to MANUAL_TRIAGE",
-                    ticket.getTicketNumber(), e.getMessage());
-            ticket.setStatus(TicketStatus.MANUAL_TRIAGE);
-            ticketRepository.save(ticket);
-            return null;
-        }
-
         Department recommendedDept = departmentRepository.findByCodeIgnoreCase(result.recommendedDepartmentCode())
-                .orElse(allowedDepartments.get(0));
+                .orElse(allowedDepartments.isEmpty() ? null : allowedDepartments.get(0));
+        if (recommendedDept == null) {
+            transitionInternal(ticket, TicketStatus.MANUAL_TRIAGE, null, "AI_WORKER", "No matching department found");
+            return null;
+        }
 
-        boolean isHighConfidence = result.confidenceScore().compareTo(confidenceThreshold) >= 0;
-
-        String symptomsJson = toJson(result.extractedSymptoms());
-        String urgencyJson = toJson(result.urgencyIndicators());
-        String keywordsJson = toJson(result.keywords());
+        BigDecimal threshold = resolveConfidenceThreshold();
+        boolean isHighConfidence = result.confidenceScore().compareTo(threshold) >= 0;
 
         TicketAiTriage triage = new TicketAiTriage(
                 ticket,
                 result.submissionType(),
                 result.category(),
+                result.affectedService(),
                 recommendedDept,
                 result.recommendedPriority(),
                 result.confidenceScore(),
                 result.rationale(),
-                symptomsJson,
-                urgencyJson,
-                keywordsJson,
+                toJson(result.extractedSymptoms()),
+                toJson(result.urgencyIndicators()),
+                toJson(result.keywords()),
                 triageClient.getModelVersion(),
                 promptVersion,
                 result.rawJson(),
                 isHighConfidence
         );
-
         triage = triageRepository.save(triage);
 
         if (isHighConfidence) {
-            // Autonomous Application (FR-29)
             ticket.setDepartmentId(recommendedDept.getId());
             ticket.setAssignedTeam(recommendedDept.getName());
             ticket.setCategory(result.category());
             ticket.setAffectedService(result.affectedService());
             ticket.setPriority(result.recommendedPriority());
-            ticket.setStatus(TicketStatus.TRIAGED);
-            log.info("Auto-applied AI triage classification to ticket [{}] (Confidence: {}, Dept: {}, Priority: {})",
-                    ticket.getTicketNumber(), result.confidenceScore(), recommendedDept.getCode(), result.recommendedPriority());
+            ticket = transitionInternal(ticket, TicketStatus.CLASSIFIED, null, "AI_WORKER",
+                    "AI auto-classification completed");
+
+            boolean slaApplied = slaCalculationService.applySlaToTicketIfAvailable(ticket);
+            if (!slaApplied) {
+                log.warn("No SLA policy/target matched ticket [{}]; routing to MANUAL_TRIAGE (FR-31)",
+                        ticket.getTicketNumber());
+                transitionInternal(ticket, TicketStatus.MANUAL_TRIAGE, null, "AI_WORKER",
+                        "No active SLA policy/target matched classification");
+                notifyEvent("MANUAL_TRIAGE_REQUIRED", ticket,
+                        "Manual triage required for " + ticket.getTicketNumber(),
+                        "No SLA policy matched automatic classification.");
+            } else {
+                ticket = transitionInternal(ticket, TicketStatus.ASSIGNMENT_PENDING, null, "AI_WORKER",
+                        "Classified and queued for assignment dispatch");
+                enqueueAssignmentDispatch(ticket);
+            }
         } else {
-            // Low Confidence Fallback -> Manual Review Queue (FR-31)
-            ticket.setStatus(TicketStatus.MANUAL_TRIAGE);
-            log.warn("Ticket [{}] confidence ({} < {}) is below threshold; routed to MANUAL_TRIAGE queue",
-                    ticket.getTicketNumber(), result.confidenceScore(), confidenceThreshold);
+            transitionInternal(ticket, TicketStatus.MANUAL_TRIAGE, null, "AI_WORKER",
+                    "AI confidence below threshold (" + result.confidenceScore() + " < " + threshold + ")");
+            notifyEvent("MANUAL_TRIAGE_REQUIRED", ticket,
+                    "Manual triage required for " + ticket.getTicketNumber(),
+                    "AI confidence " + result.confidenceScore() + " below threshold " + threshold);
         }
 
         ticketRepository.save(ticket);
+        recordAudit(ticket, "AI_TRIAGE_COMPLETED", "AI_WORKER", "SYSTEM",
+                Map.of("status", ticket.getStatus().name(), "confidence", result.confidenceScore(),
+                        "department", recommendedDept.getCode(), "priority", result.recommendedPriority().name()));
         return triage;
     }
 
-    /**
-     * Retrieves tickets in MANUAL_TRIAGE status for human agent review (FR-31).
-     */
     @Transactional(readOnly = true)
     public Page<TicketResponse> getManualTriageQueue(Pageable pageable) {
         return ticketRepository.findByStatusOrderByCreatedAtDesc(TicketStatus.MANUAL_TRIAGE, pageable)
                 .map(ticketService::toResponse);
     }
 
-    /**
-     * Retrieves AI triage details and audit history for a specific ticket (FR-09, FR-10).
-     */
     @Transactional(readOnly = true)
     public TriageDetailsResponse getTriageDetails(Long ticketId) {
         TicketAiTriage triage = triageRepository.findByTicketId(ticketId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "AI triage record not found for ticket: " + ticketId));
+                .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND,
+                        "AI triage record not found for ticket: " + ticketId));
 
         List<TicketAiOverride> overrides = overrideRepository.findByTicketIdOrderByCreatedAtDesc(ticketId);
         return TriageDetailsResponse.fromEntity(triage, overrides);
     }
 
-    /**
-     * Records a human support agent's override of AI recommendations with mandatory justification (FR-10).
-     * Transitions ticket from MANUAL_TRIAGE to TRIAGED.
-     */
     @Transactional
     public TicketResponse overrideTriage(Long ticketId, ManualTriageOverrideRequest request, User agent) {
         Ticket ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
 
+        if (ticket.getStatus() != TicketStatus.MANUAL_TRIAGE
+                && ticket.getStatus() != TicketStatus.CLASSIFIED
+                && ticket.getStatus() != TicketStatus.ASSIGNMENT_PENDING) {
+            throw new BusinessException(ErrorCode.ILLEGAL_STATE_TRANSITION,
+                    "Triage override is only allowed in MANUAL_TRIAGE, CLASSIFIED, or ASSIGNMENT_PENDING status, current status: "
+                            + ticket.getStatus());
+        }
+
         Department newDept = departmentRepository.findById(request.departmentId())
-                .orElseThrow(() -> new BusinessException(ErrorCode.DEPARTMENT_NOT_FOUND, "Department not found: " + request.departmentId()));
+                .orElseThrow(() -> new BusinessException(ErrorCode.DEPARTMENT_NOT_FOUND,
+                        "Department not found: " + request.departmentId()));
 
         TicketAiTriage triage = triageRepository.findByTicketId(ticketId).orElse(null);
 
-        // Record department override if changed
-        if (triage != null && !Objects.equals(triage.getRecommendedDepartment().getId(), newDept.getId())) {
+        String prevDept = triage != null && triage.getRecommendedDepartment() != null
+                ? triage.getRecommendedDepartment().getCode()
+                : (ticket.getAssignedTeam() != null ? ticket.getAssignedTeam() : "NONE");
+        if (!Objects.equals(prevDept, newDept.getCode())) {
             overrideRepository.save(new TicketAiOverride(
-                    ticket, agent, "DEPARTMENT",
-                    triage.getRecommendedDepartment().getCode(),
-                    newDept.getCode(),
-                    request.overrideReason()
-            ));
+                    ticket, agent, "DEPARTMENT", prevDept, newDept.getCode(), request.overrideReason()));
         }
 
-        // Record priority override if changed
-        if (triage != null && triage.getRecommendedPriority() != request.priority()) {
+        String prevPriority = triage != null && triage.getRecommendedPriority() != null
+                ? triage.getRecommendedPriority().name()
+                : (ticket.getPriority() != null ? ticket.getPriority().name() : "NONE");
+        if (!Objects.equals(prevPriority, request.priority().name())) {
             overrideRepository.save(new TicketAiOverride(
-                    ticket, agent, "PRIORITY",
-                    triage.getRecommendedPriority().name(),
-                    request.priority().name(),
-                    request.overrideReason()
-            ));
+                    ticket, agent, "PRIORITY", prevPriority, request.priority().name(), request.overrideReason()));
         }
 
-        // Apply human decisions
+        if (request.category() != null && !request.category().isBlank()) {
+            String prevCat = triage != null && triage.getRecommendedCategory() != null
+                    ? triage.getRecommendedCategory()
+                    : (ticket.getCategory() != null ? ticket.getCategory() : "NONE");
+            if (!Objects.equals(prevCat, request.category().trim())) {
+                overrideRepository.save(new TicketAiOverride(
+                        ticket, agent, "CATEGORY", prevCat, request.category().trim(), request.overrideReason()));
+            }
+            ticket.setCategory(request.category().trim());
+        }
+
+        if (request.affectedService() != null && !request.affectedService().isBlank()) {
+            String prevSvc = triage != null && triage.getRecommendedAffectedService() != null
+                    ? triage.getRecommendedAffectedService()
+                    : (ticket.getAffectedService() != null ? ticket.getAffectedService() : "NONE");
+            if (!Objects.equals(prevSvc, request.affectedService().trim())) {
+                overrideRepository.save(new TicketAiOverride(
+                        ticket, agent, "AFFECTED_SERVICE", prevSvc, request.affectedService().trim(), request.overrideReason()));
+            }
+            ticket.setAffectedService(request.affectedService().trim());
+        }
+
+        if (request.submissionType() != null) {
+            String prevType = triage != null && triage.getRecommendedType() != null
+                    ? triage.getRecommendedType().name()
+                    : (ticket.getSubmissionType() != null ? ticket.getSubmissionType().name() : "NONE");
+            if (!Objects.equals(prevType, request.submissionType().name())) {
+                overrideRepository.save(new TicketAiOverride(
+                        ticket, agent, "SUBMISSION_TYPE", prevType, request.submissionType().name(), request.overrideReason()));
+            }
+            ticket.setSubmissionType(request.submissionType());
+        }
+
         ticket.setDepartmentId(newDept.getId());
         ticket.setAssignedTeam(newDept.getName());
         ticket.setPriority(request.priority());
-        if (request.category() != null && !request.category().isBlank()) {
-            ticket.setCategory(request.category());
-        }
-        if (request.affectedService() != null && !request.affectedService().isBlank()) {
-            ticket.setAffectedService(request.affectedService());
+
+        if (ticket.getStatus() == TicketStatus.MANUAL_TRIAGE) {
+            ticket = transitionInternal(ticket, TicketStatus.CLASSIFIED, agent, "USER",
+                    "Manual triage override: " + request.overrideReason());
         }
 
-        ticket.setStatus(TicketStatus.TRIAGED);
+        boolean slaApplied = slaCalculationService.applySlaToTicketIfAvailable(ticket);
+        if (!slaApplied) {
+            ticket = transitionInternal(ticket, TicketStatus.MANUAL_TRIAGE, agent, "USER",
+                    "No active SLA policy matched overridden classification");
+        } else {
+            ticket = transitionInternal(ticket, TicketStatus.ASSIGNMENT_PENDING, agent, "USER",
+                    "Manual triage override completed; queued for assignment");
+            enqueueAssignmentDispatch(ticket);
+        }
+
         ticket = ticketRepository.save(ticket);
-
-        log.info("Agent [{}] overrode AI triage for ticket [{}] (Dept: {}, Priority: {}). Reason: {}",
-                agent.getUsername(), ticket.getTicketNumber(), newDept.getCode(), request.priority(), request.overrideReason());
+        recordAudit(ticket, "MANUAL_TRIAGE_OVERRIDE", agent.getUsername(), "USER",
+                Map.of("department", newDept.getCode(), "priority", request.priority().name(),
+                        "reason", request.overrideReason() != null ? request.overrideReason() : ""));
 
         return ticketService.toResponse(ticket);
     }
 
-    /**
-     * Allows an agent to confirm the AI recommendation as-is without alterations, moving it to TRIAGED.
-     */
     @Transactional
     public TicketResponse confirmAiTriage(Long ticketId, User agent) {
         Ticket ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
 
+        if (ticket.getStatus() != TicketStatus.MANUAL_TRIAGE
+                && ticket.getStatus() != TicketStatus.CLASSIFIED
+                && ticket.getStatus() != TicketStatus.ASSIGNMENT_PENDING) {
+            throw new BusinessException(ErrorCode.ILLEGAL_STATE_TRANSITION,
+                    "Triage confirmation is only allowed in MANUAL_TRIAGE, CLASSIFIED, or ASSIGNMENT_PENDING status, current status: "
+                            + ticket.getStatus());
+        }
+
         TicketAiTriage triage = triageRepository.findByTicketId(ticketId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.AI_TRIAGE_FAILED, "No AI triage recommendation exists to confirm"));
+                .orElseThrow(() -> new BusinessException(ErrorCode.AI_TRIAGE_FAILED,
+                        "No AI triage recommendation exists to confirm"));
 
         ticket.setDepartmentId(triage.getRecommendedDepartment().getId());
         ticket.setAssignedTeam(triage.getRecommendedDepartment().getName());
         ticket.setPriority(triage.getRecommendedPriority());
         ticket.setCategory(triage.getRecommendedCategory());
-        ticket.setStatus(TicketStatus.TRIAGED);
+        if (triage.getRecommendedAffectedService() != null) {
+            ticket.setAffectedService(triage.getRecommendedAffectedService());
+        }
+
+        if (ticket.getStatus() == TicketStatus.MANUAL_TRIAGE) {
+            ticket = transitionInternal(ticket, TicketStatus.CLASSIFIED, agent, "USER",
+                    "Confirmed AI recommendation");
+        }
+
+        boolean slaApplied = slaCalculationService.applySlaToTicketIfAvailable(ticket);
+        if (!slaApplied) {
+            ticket = transitionInternal(ticket, TicketStatus.MANUAL_TRIAGE, agent, "USER",
+                    "No active SLA policy matched confirmed classification");
+        } else {
+            ticket = transitionInternal(ticket, TicketStatus.ASSIGNMENT_PENDING, agent, "USER",
+                    "Confirmed AI triage; queued for assignment");
+            enqueueAssignmentDispatch(ticket);
+        }
 
         ticket = ticketRepository.save(ticket);
-        log.info("Agent [{}] confirmed low-confidence AI recommendation for ticket [{}]",
-                agent.getUsername(), ticket.getTicketNumber());
-
+        recordAudit(ticket, "MANUAL_TRIAGE_CONFIRMED", agent.getUsername(), "USER",
+                Map.of("department", triage.getRecommendedDepartment().getCode(),
+                        "priority", triage.getRecommendedPriority().name()));
         return ticketService.toResponse(ticket);
+    }
+
+    private BigDecimal resolveConfidenceThreshold() {
+        BigDecimal fallback = confidenceThreshold != null ? confidenceThreshold : new BigDecimal("0.75");
+        if (dynamicConfigService != null) {
+            return dynamicConfigService.getDecimal("ai.triage.confidence-threshold", fallback);
+        }
+        return fallback;
+    }
+
+    private void enqueueAssignmentDispatch(Ticket ticket) {
+        if (jobQueueService == null) {
+            return;
+        }
+        try {
+            String jobId = "job:assign:" + ticket.getId() + ":" + UUID.randomUUID().toString().substring(0, 8);
+            jobQueueService.enqueue(ASSIGNMENT_QUEUE, jobId, Map.of(
+                    "jobId", jobId,
+                    "ticketId", ticket.getId(),
+                    "ticketNumber", ticket.getTicketNumber(),
+                    "departmentId", ticket.getDepartmentId() != null ? ticket.getDepartmentId() : 0L,
+                    "priority", ticket.getPriority() != null ? ticket.getPriority().name() : "P3"
+            ));
+        } catch (Exception ex) {
+            log.warn("Could not enqueue assignment dispatch job for ticket [{}]: {}",
+                    ticket.getTicketNumber(), ex.getMessage());
+        }
+    }
+
+    private <T> T inTx(java.util.function.Supplier<T> work) {
+        if (transactionTemplate != null) {
+            return transactionTemplate.execute(status -> work.get());
+        }
+        return work.get();
+    }
+
+    private Ticket transitionInternal(Ticket ticket, TicketStatus targetStatus, User actor, String actorType, String reason) {
+        if (stateMachineService != null) {
+            return stateMachineService.systemTransition(ticket, targetStatus, actor, actorType, reason);
+        }
+        ticket.setStatus(targetStatus);
+        return ticketRepository.save(ticket);
+    }
+
+    private void recordAudit(Ticket ticket, String action, String actorId, String actorType, Map<String, ?> details) {
+        if (auditService != null) {
+            auditService.logEvent("TICKET", ticket.getTicketNumber(), action, actorId, actorType, null, details);
+        }
+    }
+
+    private void notifyEvent(String eventType, Ticket ticket, String subject, String message) {
+        if (notificationService != null) {
+            notificationService.notifyTicketEvent(eventType, ticket, subject, message);
+        }
     }
 
     private String toJson(List<String> list) {
@@ -274,4 +549,12 @@ public class TriageService {
             return "[]";
         }
     }
+
+    private record TriagePrepContext(
+            TicketAiTriage existingTriage,
+            boolean skip,
+            Ticket ticketSnapshot,
+            List<Department> allowedDepartments,
+            String systemPrompt
+    ) {}
 }

@@ -115,6 +115,150 @@ public class AdminConfigController {
         return ResponseEntity.status(HttpStatus.CREATED).body(adminConfigService.addHoliday(request, actor));
     }
 
+    @DeleteMapping("/calendars/holidays/{id}")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Delete calendar holiday (FR-14, FR-38)")
+    public ResponseEntity<Void> deleteHoliday(@PathVariable Long id) {
+        adminConfigService.deleteHoliday(id, getCurrentUser());
+        return ResponseEntity.noContent().build();
+    }
+
+    // --- Extended Departments, Routing Rules, SLA Targets, Calendars, Notifications & Queue DLQ (P1 §3.5) ---
+
+    @PutMapping("/departments/{id}")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Update or toggle a department (FR-07, FR-38)")
+    public ResponseEntity<DepartmentResponse> updateDepartment(
+            @PathVariable Long id,
+            @Valid @RequestBody com.org.dos.support.admin.dto.UpdateDepartmentRequest request) {
+        return ResponseEntity.ok(adminConfigService.updateDepartment(id, request, getCurrentUser()));
+    }
+
+    @GetMapping("/routing-rules")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "List department routing rules")
+    public ResponseEntity<List<com.org.dos.support.admin.dto.RoutingRuleResponse>> getRoutingRules() {
+        return ResponseEntity.ok(adminConfigService.getAllRoutingRules());
+    }
+
+    @PostMapping("/routing-rules")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Create department routing rule")
+    public ResponseEntity<com.org.dos.support.admin.dto.RoutingRuleResponse> createRoutingRule(
+            @Valid @RequestBody com.org.dos.support.admin.dto.RoutingRuleRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(adminConfigService.createRoutingRule(request, getCurrentUser()));
+    }
+
+    @PutMapping("/routing-rules/{id}")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Update department routing rule")
+    public ResponseEntity<com.org.dos.support.admin.dto.RoutingRuleResponse> updateRoutingRule(
+            @PathVariable Long id,
+            @Valid @RequestBody com.org.dos.support.admin.dto.RoutingRuleRequest request) {
+        return ResponseEntity.ok(adminConfigService.updateRoutingRule(id, request, getCurrentUser()));
+    }
+
+    @DeleteMapping("/routing-rules/{id}")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Delete department routing rule")
+    public ResponseEntity<Void> deleteRoutingRule(@PathVariable Long id) {
+        adminConfigService.deleteRoutingRule(id, getCurrentUser());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/sla-policies")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Create SLA policy")
+    public ResponseEntity<SlaPolicyResponse> createSlaPolicy(
+            @Valid @RequestBody com.org.dos.support.admin.dto.CreateSlaPolicyRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(adminConfigService.createSlaPolicy(request, getCurrentUser()));
+    }
+
+    @PutMapping("/sla-policies/{id}/targets")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Upsert SLA policy targets by priority")
+    public ResponseEntity<List<com.org.dos.support.admin.dto.SlaPolicyTargetResponse>> upsertSlaPolicyTargets(
+            @PathVariable Long id,
+            @Valid @RequestBody List<com.org.dos.support.admin.dto.SlaPolicyTargetRequest> targets) {
+        return ResponseEntity.ok(adminConfigService.upsertSlaPolicyTargets(id, targets, getCurrentUser()));
+    }
+
+    @GetMapping("/calendars")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "List business calendars")
+    public ResponseEntity<List<com.org.dos.support.admin.dto.BusinessCalendarResponse>> getCalendars() {
+        return ResponseEntity.ok(adminConfigService.getAllCalendars());
+    }
+
+    @PostMapping("/calendars")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Create business calendar")
+    public ResponseEntity<com.org.dos.support.admin.dto.BusinessCalendarResponse> createCalendar(
+            @Valid @RequestBody com.org.dos.support.admin.dto.BusinessCalendarRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(adminConfigService.createCalendar(request, getCurrentUser()));
+    }
+
+    @PutMapping("/calendars/{id}")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Update business calendar")
+    public ResponseEntity<com.org.dos.support.admin.dto.BusinessCalendarResponse> updateCalendar(
+            @PathVariable Long id,
+            @Valid @RequestBody com.org.dos.support.admin.dto.BusinessCalendarRequest request) {
+        return ResponseEntity.ok(adminConfigService.updateCalendar(id, request, getCurrentUser()));
+    }
+
+    @GetMapping("/notification-rules")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "List notification rules")
+    public ResponseEntity<List<com.org.dos.support.admin.dto.NotificationRuleResponse>> getNotificationRules() {
+        return ResponseEntity.ok(adminConfigService.getAllNotificationRules());
+    }
+
+    @PostMapping("/notification-rules")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Create notification rule")
+    public ResponseEntity<com.org.dos.support.admin.dto.NotificationRuleResponse> createNotificationRule(
+            @Valid @RequestBody com.org.dos.support.admin.dto.NotificationRuleRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(adminConfigService.createNotificationRule(request, getCurrentUser()));
+    }
+
+    @PutMapping("/notification-rules/{id}")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Update notification rule")
+    public ResponseEntity<com.org.dos.support.admin.dto.NotificationRuleResponse> updateNotificationRule(
+            @PathVariable Long id,
+            @Valid @RequestBody com.org.dos.support.admin.dto.NotificationRuleRequest request) {
+        return ResponseEntity.ok(adminConfigService.updateNotificationRule(id, request, getCurrentUser()));
+    }
+
+    @DeleteMapping("/notification-rules/{id}")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Delete notification rule")
+    public ResponseEntity<Void> deleteNotificationRule(@PathVariable Long id) {
+        adminConfigService.deleteNotificationRule(id, getCurrentUser());
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/queue/dead-letter")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "List queue dead-letter jobs")
+    public ResponseEntity<org.springframework.data.domain.Page<com.org.dos.support.admin.dto.DeadLetterJobResponse>> getDeadLetterJobs(
+            @org.springframework.data.web.PageableDefault(size = 20) org.springframework.data.domain.Pageable pageable) {
+        return ResponseEntity.ok(adminConfigService.getDeadLetterJobs(pageable));
+    }
+
+    @PostMapping("/queue/dead-letter/{jobId}/replay")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
+    @Operation(summary = "Replay a dead-letter queue job")
+    public ResponseEntity<com.org.dos.support.admin.dto.DeadLetterJobResponse> replayDeadLetterJob(
+            @PathVariable String jobId) {
+        return ResponseEntity.ok(adminConfigService.replayDeadLetterJob(jobId, getCurrentUser()));
+    }
+
     private User getCurrentUser() {
         UserPrincipal principal = userContext.getCurrentUser()
                 .orElseThrow(() -> new BusinessException(ErrorCode.ACCESS_DENIED, "Authentication required"));

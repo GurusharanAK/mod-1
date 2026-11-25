@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { api } from '../services/api';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { ApiError, api } from '../services/api';
 import type { TicketDetail, TicketSummary, TicketType } from '../types';
 import { TicketHistoryView } from './TicketHistoryView';
 import { TicketAttachmentsView } from './TicketAttachmentsView';
+import { ModalDialog } from './ModalDialog';
 import {
   AlertCircle,
   CheckCircle2,
@@ -22,6 +23,8 @@ export const RequesterPortal: React.FC = () => {
   const [selectedTicket, setSelectedTicket] = useState<TicketDetail | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [searchKeyword, setSearchKeyword] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState('');
 
   // Form State
   const [title, setTitle] = useState('');
@@ -33,39 +36,56 @@ export const RequesterPortal: React.FC = () => {
   const [attachmentPreviews, setAttachmentPreviews] = useState<string[]>([]);
   const [submissionSuccess, setSubmissionSuccess] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [pendingTransition, setPendingTransition] = useState<'CANCELLED' | 'REOPENED' | null>(null);
+  const [transitionReason, setTransitionReason] = useState('');
+  const previewUrlsRef = useRef<string[]>([]);
 
   // Comments State
   const [commentText, setCommentText] = useState('');
 
+  useEffect(() => {
+    previewUrlsRef.current = attachmentPreviews;
+  }, [attachmentPreviews]);
+
+  useEffect(() => {
+    return () => {
+      previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
+
   const loadMyTickets = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await api.getMyTickets();
-      let list = res.content || [];
-      if (searchKeyword.trim()) {
-        const kw = searchKeyword.toLowerCase();
-        list = list.filter(t => t.title.toLowerCase().includes(kw) || t.ticketNumber.toLowerCase().includes(kw));
-      }
-      setTickets(list);
+      const res = await api.getMyTickets({
+        status: statusFilter || undefined,
+        priority: priorityFilter || undefined,
+        keyword: searchKeyword.trim() || undefined,
+        page: 0,
+        size: 50,
+      });
+      setTickets(res.content || []);
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to load tickets');
     } finally {
       setIsLoading(false);
     }
-  }, [searchKeyword]);
+  }, [searchKeyword, statusFilter, priorityFilter]);
 
   useEffect(() => {
     if (activeTab !== 'MY_TICKETS') return;
     let active = true;
-    api.getMyTickets().then(
+    api.getMyTickets({
+      status: statusFilter || undefined,
+      priority: priorityFilter || undefined,
+      keyword: searchKeyword.trim() || undefined,
+      page: 0,
+      size: 50,
+    }).then(
       (res) => {
         if (!active) return;
-        let list = res.content || [];
-        if (searchKeyword.trim()) {
-          const kw = searchKeyword.toLowerCase();
-          list = list.filter(t => t.title.toLowerCase().includes(kw) || t.ticketNumber.toLowerCase().includes(kw));
-        }
-        setTickets(list);
+        setTickets(res.content || []);
         setIsLoading(false);
       },
       (err: any) => {
@@ -77,31 +97,37 @@ export const RequesterPortal: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [activeTab, searchKeyword]);
+  }, [activeTab, searchKeyword, statusFilter, priorityFilter]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files) return;
     const selected = Array.from(e.target.files);
+    setErrorMessage(null);
 
     if (attachments.length + selected.length > 5) {
-      alert('Maximum 5 image attachments permitted per ticket (FR-02).');
+      setErrorMessage('Maximum 5 image attachments permitted per ticket (FR-02).');
       return;
     }
 
     const validFiles: File[] = [];
     const validPreviews: string[] = [];
+    const rejectedMessages: string[] = [];
 
     for (const f of selected) {
       if (f.size > 10 * 1024 * 1024) {
-        alert(`File ${f.name} exceeds the 10MB limit (FR-02).`);
+        rejectedMessages.push(`File ${f.name} exceeds the 10MB limit (FR-02).`);
         continue;
       }
       if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(f.type)) {
-        alert(`File ${f.name} is not an allowed image type (PNG, JPG, GIF, WEBP).`);
+        rejectedMessages.push(`File ${f.name} is not an allowed image type (PNG, JPG, GIF, WEBP).`);
         continue;
       }
       validFiles.push(f);
       validPreviews.push(URL.createObjectURL(f));
+    }
+
+    if (rejectedMessages.length > 0) {
+      setErrorMessage(rejectedMessages.join(' '));
     }
 
     setAttachments(prev => [...prev, ...validFiles]);
@@ -109,6 +135,10 @@ export const RequesterPortal: React.FC = () => {
   };
 
   const removeAttachment = (index: number) => {
+    const targetUrl = attachmentPreviews[index];
+    if (targetUrl) {
+      URL.revokeObjectURL(targetUrl);
+    }
     setAttachments(prev => prev.filter((_, i) => i !== index));
     setAttachmentPreviews(prev => prev.filter((_, i) => i !== index));
   };
@@ -116,6 +146,7 @@ export const RequesterPortal: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setFieldErrors({});
     setSubmissionSuccess(null);
     setIsLoading(true);
 
@@ -129,11 +160,15 @@ export const RequesterPortal: React.FC = () => {
         attachments
       );
       setSubmissionSuccess(`Ticket submitted successfully! Assigned ID: ${res.ticketNumber}`);
+      attachmentPreviews.forEach((url) => URL.revokeObjectURL(url));
       setTitle('');
       setDescription('');
       setAttachments([]);
       setAttachmentPreviews([]);
     } catch (err: any) {
+      if (err instanceof ApiError && Object.keys(err.fieldErrors).length > 0) {
+        setFieldErrors(err.fieldErrors);
+      }
       setErrorMessage(err.message || 'Failed to submit ticket');
     } finally {
       setIsLoading(false);
@@ -141,38 +176,72 @@ export const RequesterPortal: React.FC = () => {
   };
 
   const openTicketDetail = async (id: number) => {
+    setDetailError(null);
+    setPendingTransition(null);
+    setTransitionReason('');
     try {
       const detail = await api.getTicketDetail(id);
       setSelectedTicket(detail);
     } catch (err: any) {
-      alert(err.message || 'Could not load ticket details');
+      setErrorMessage(err.message || 'Could not load ticket details');
     }
   };
 
   const handleAddComment = async () => {
     if (!selectedTicket || !commentText.trim()) return;
+    setDetailError(null);
     try {
       await api.addComment(selectedTicket.id, commentText, false);
       setCommentText('');
-      // Reload detail
       openTicketDetail(selectedTicket.id);
+      void loadMyTickets();
     } catch (err: any) {
-      alert(err.message || 'Failed to add comment');
+      setDetailError(err.message || 'Failed to add comment');
+    }
+  };
+
+  const handleUploadMoreAttachments = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!selectedTicket || !e.target.files || e.target.files.length === 0) return;
+    const files = Array.from(e.target.files);
+    setDetailError(null);
+    try {
+      await api.addAttachments(selectedTicket.id, files);
+      await openTicketDetail(selectedTicket.id);
+    } catch (err: any) {
+      setDetailError(err.message || 'Failed to upload attachments');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const confirmLifecycleTransition = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTicket || !pendingTransition || !transitionReason.trim()) return;
+    setDetailError(null);
+    try {
+      const updated = await api.transitionTicket(selectedTicket.id, pendingTransition, transitionReason.trim());
+      setSelectedTicket(updated);
+      setPendingTransition(null);
+      setTransitionReason('');
+      void loadMyTickets();
+    } catch (err: any) {
+      setDetailError(err.message || `Failed to move ticket to ${pendingTransition}`);
     }
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1500)' }}>
-      {/* Tab Switcher */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: 'var(--space-500)' }}>
+      {/* Header & Tab Switcher */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-1000)' }}>
+        <h1 style={{ fontSize: 'var(--fs-1750)', fontWeight: 700, margin: 0 }}>My Support Portal</h1>
+        <div style={{ display: 'flex', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={() => setActiveTab('SUBMIT')}
             aria-pressed={activeTab === 'SUBMIT'}
             className={`tab-btn is-outlined${activeTab === 'SUBMIT' ? ' is-active' : ''}`}
           >
-            <Plus size={16} />
+            <Plus size={16} aria-hidden="true" />
             Raise New Issue / Bug
           </button>
           <button
@@ -181,7 +250,7 @@ export const RequesterPortal: React.FC = () => {
             aria-pressed={activeTab === 'MY_TICKETS'}
             className={`tab-btn is-outlined${activeTab === 'MY_TICKETS' ? ' is-active' : ''}`}
           >
-            <FileText size={16} />
+            <FileText size={16} aria-hidden="true" />
             My Submissions &amp; Status
           </button>
         </div>
@@ -199,23 +268,25 @@ export const RequesterPortal: React.FC = () => {
 
           {submissionSuccess && (
             <div className="notice notice-success" role="status">
-              <CheckCircle2 size={20} />
+              <CheckCircle2 size={20} aria-hidden="true" />
               <span>{submissionSuccess}</span>
             </div>
           )}
 
           {errorMessage && (
             <div className="notice notice-error" role="alert">
-              <AlertCircle size={20} />
+              <AlertCircle size={20} aria-hidden="true" />
               <span>{errorMessage}</span>
             </div>
           )}
 
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1250)' }}>
             {/* Type selector */}
-            <div>
-              <label>Submission Type</label>
-              <div style={{ display: 'flex', gap: 'var(--space-1000)' }}>
+            <fieldset style={{ border: 'none', padding: 0, margin: 0 }}>
+              <legend style={{ fontWeight: 600, fontSize: 'var(--fs-812)', marginBottom: 'var(--space-375)', color: 'var(--text-secondary)' }}>
+                Submission Type
+              </legend>
+              <div style={{ display: 'flex', gap: 'var(--space-1000)', flexWrap: 'wrap' }}>
                 {(['BUG', 'INCIDENT', 'REQUEST', 'OTHER'] as TicketType[]).map(type => (
                   <label key={type} style={{
                     display: 'flex',
@@ -235,21 +306,35 @@ export const RequesterPortal: React.FC = () => {
                   </label>
                 ))}
               </div>
-            </div>
+            </fieldset>
 
             {/* Title */}
             <div>
               <label htmlFor="ticket-title">Title / Summary (Clear and concise)</label>
               <input
                 id="ticket-title"
-                className="input"
+                className={`input${fieldErrors.title ? ' input-invalid' : ''}`}
                 type="text"
                 placeholder="e.g. VPN disconnecting every 10 minutes during video calls"
                 value={title}
-                onChange={e => setTitle(e.target.value)}
+                onChange={e => {
+                  setTitle(e.target.value);
+                  if (fieldErrors.title) {
+                    setFieldErrors(prev => {
+                      const next = { ...prev };
+                      delete next.title;
+                      return next;
+                    });
+                  }
+                }}
+                aria-invalid={fieldErrors.title ? true : undefined}
+                aria-describedby={fieldErrors.title ? 'ticket-title-error' : undefined}
                 maxLength={255}
                 required
               />
+              {fieldErrors.title && (
+                <span id="ticket-title-error" className="field-error">{fieldErrors.title}</span>
+              )}
             </div>
 
             {/* Area & Service */}
@@ -286,14 +371,28 @@ export const RequesterPortal: React.FC = () => {
               </div>
               <textarea
                 id="ticket-desc"
-                className="textarea"
+                className={`textarea${fieldErrors.description ? ' input-invalid' : ''}`}
                 rows={5}
                 placeholder="Describe what occurred, error codes, and the business impact..."
                 value={description}
-                onChange={e => setDescription(e.target.value)}
+                onChange={e => {
+                  setDescription(e.target.value);
+                  if (fieldErrors.description) {
+                    setFieldErrors(prev => {
+                      const next = { ...prev };
+                      delete next.description;
+                      return next;
+                    });
+                  }
+                }}
+                aria-invalid={fieldErrors.description ? true : undefined}
+                aria-describedby={fieldErrors.description ? 'ticket-desc-error' : undefined}
                 maxLength={10000}
                 required
               />
+              {fieldErrors.description && (
+                <span id="ticket-desc-error" className="field-error">{fieldErrors.description}</span>
+              )}
             </div>
 
             {/* Image Attachments Dropzone (FR-02) */}
@@ -349,23 +448,20 @@ export const RequesterPortal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => removeAttachment(i)}
+                        aria-label={`Remove attachment ${i + 1}`}
+                        className="icon-btn-hit"
                         style={{
                           position: 'absolute',
-                          top: 2,
-                          right: 2,
+                          top: 0,
+                          right: 0,
                           background: 'var(--overlay-strong)',
                           color: 'var(--text-on-dark)',
                           border: 'none',
                           borderRadius: 'var(--radius-full)',
-                          width: 20,
-                          height: 20,
                           cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center'
                         }}
                       >
-                        <X size={12} />
+                        <X size={14} aria-hidden="true" />
                       </button>
                     </div>
                   ))}
@@ -401,9 +497,15 @@ export const RequesterPortal: React.FC = () => {
       {/* View 2: My Tickets List */}
       {activeTab === 'MY_TICKETS' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
-          {/* Search bar */}
-          <div style={{ display: 'flex', gap: 'var(--space-1000)', alignItems: 'center' }}>
-            <div style={{ position: 'relative', flex: 1 }}>
+          {errorMessage && (
+            <div className="notice notice-error" role="alert">
+              <AlertCircle size={20} aria-hidden="true" />
+              <span>{errorMessage}</span>
+            </div>
+          )}
+          {/* Search bar & server-side filters (FR-35) */}
+          <div style={{ display: 'flex', gap: 'var(--space-750)', alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ position: 'relative', flex: 1, minWidth: 220 }}>
               <Search size={18} style={{ position: 'absolute', left: 12, top: 11, color: 'var(--text-muted)' }} />
               <input
                 className="input"
@@ -414,6 +516,38 @@ export const RequesterPortal: React.FC = () => {
                 onChange={e => setSearchKeyword(e.target.value)}
               />
             </div>
+            <select
+              aria-label="Filter my tickets by status"
+              className="input"
+              style={{ width: 'auto' }}
+              value={statusFilter}
+              onChange={e => setStatusFilter(e.target.value)}
+            >
+              <option value="">All Statuses</option>
+              <option value="SUBMITTED">Submitted</option>
+              <option value="MANUAL_TRIAGE">Manual Triage</option>
+              <option value="ASSIGNMENT_PENDING">Assignment Pending</option>
+              <option value="ASSIGNED">Assigned</option>
+              <option value="IN_PROGRESS">In Progress</option>
+              <option value="PENDING_REQUESTER">Pending Requester</option>
+              <option value="RESOLVED">Resolved</option>
+              <option value="CLOSED">Closed</option>
+              <option value="REOPENED">Reopened</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+            <select
+              aria-label="Filter my tickets by priority"
+              className="input"
+              style={{ width: 'auto' }}
+              value={priorityFilter}
+              onChange={e => setPriorityFilter(e.target.value)}
+            >
+              <option value="">All Priorities</option>
+              <option value="P1">P1</option>
+              <option value="P2">P2</option>
+              <option value="P3">P3</option>
+              <option value="P4">P4</option>
+            </select>
             <button onClick={loadMyTickets} className="btn btn-secondary">
               <RefreshCw size={16} />
               Refresh
@@ -464,42 +598,55 @@ export const RequesterPortal: React.FC = () => {
       )}
 
       {/* Ticket Details Modal / Drawer */}
-      {selectedTicket && (
-        <div className="modal-overlay">
-          <div className="card" style={{
-            maxWidth: 750,
-            width: '100%',
-            maxHeight: '90vh',
-            overflowY: 'auto',
-            padding: 'var(--space-2000)',
-            position: 'relative'
-          }}>
+      <ModalDialog
+        isOpen={Boolean(selectedTicket)}
+        onClose={() => {
+          setSelectedTicket(null);
+          setDetailError(null);
+          setPendingTransition(null);
+          setTransitionReason('');
+        }}
+        title={selectedTicket ? `${selectedTicket.ticketNumber}: ${selectedTicket.title}` : 'Ticket Details'}
+        maxWidth="750px"
+      >
+        {selectedTicket && (
+          <div style={{ position: 'relative' }}>
             <button
-              onClick={() => setSelectedTicket(null)}
+              type="button"
+              onClick={() => {
+                setSelectedTicket(null);
+                setDetailError(null);
+                setPendingTransition(null);
+                setTransitionReason('');
+              }}
+              aria-label="Close ticket details"
+              className="icon-btn-hit"
               style={{
                 position: 'absolute',
-                top: '1.25rem',
-                right: '1.25rem',
+                top: '-3rem',
+                right: 0,
                 background: 'transparent',
                 border: 'none',
                 color: 'var(--text-muted)',
                 cursor: 'pointer'
               }}
             >
-              <X size={20} />
+              <X size={20} aria-hidden="true" />
             </button>
 
-            <div style={{ display: 'flex', gap: 'var(--space-500)', marginBottom: 'var(--space-500)', alignItems: 'center' }}>
-              <span style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 'var(--fs-1125)', color: 'var(--text-accent)' }}>
-                {selectedTicket.ticketNumber}
-              </span>
+            {detailError && (
+              <div className="notice notice-error" role="alert" style={{ marginBottom: 'var(--space-1000)' }}>
+                <AlertCircle size={18} aria-hidden="true" />
+                <span>{detailError}</span>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: 'var(--space-500)', marginBottom: 'var(--space-1000)', alignItems: 'center', flexWrap: 'wrap' }}>
               <span className="badge badge-status">{selectedTicket.status}</span>
               {selectedTicket.priority && (
                 <span className={`badge badge-${selectedTicket.priority.toLowerCase()}`}>{selectedTicket.priority}</span>
               )}
             </div>
-
-            <h3 style={{ fontSize: 'var(--fs-1250)', marginBottom: 'var(--space-1000)', color: 'var(--text-primary)' }}>{selectedTicket.title}</h3>
 
             <div style={{
               background: 'var(--bg-primary)',
@@ -520,6 +667,122 @@ export const RequesterPortal: React.FC = () => {
               ticketNumber={selectedTicket.ticketNumber}
             />
 
+            {!['CLOSED', 'CANCELLED', 'REJECTED', 'DUPLICATE'].includes(selectedTicket.status) && (
+              <div style={{ marginBottom: 'var(--space-1000)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)' }}>
+                <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+                  <UploadCloud size={14} aria-hidden="true" /> Add Screenshots
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/png,image/jpeg,image/gif,image/webp"
+                    onChange={handleUploadMoreAttachments}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+                {selectedTicket.status !== 'RESOLVED' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingTransition('CANCELLED');
+                      setTransitionReason('');
+                    }}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    Cancel Ticket
+                  </button>
+                )}
+              </div>
+            )}
+
+            {(selectedTicket.status === 'RESOLVED' || selectedTicket.status === 'CLOSED') && (
+              <div style={{ marginBottom: 'var(--space-1000)', padding: 'var(--space-1000)', background: 'var(--bg-accent)', borderRadius: 'var(--radius-md)', border: '1px solid var(--success-border)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 'var(--fs-875)', color: 'var(--primary)' }}>
+                      Resolution ({selectedTicket.rootCauseCategory || 'COMPLETED'})
+                    </div>
+                    <div style={{ fontSize: 'var(--fs-850)', color: 'var(--text-primary)', marginTop: 'var(--space-200)' }}>
+                      {selectedTicket.resolutionSummary || 'Issue resolved.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingTransition('REOPENED');
+                      setTransitionReason('');
+                    }}
+                    className="btn btn-primary btn-sm"
+                  >
+                    Reopen Ticket
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {pendingTransition && (
+              <form
+                onSubmit={confirmLifecycleTransition}
+                style={{
+                  marginBottom: 'var(--space-1000)',
+                  padding: 'var(--space-1000)',
+                  background: 'var(--bg-primary)',
+                  borderRadius: 'var(--radius-md)',
+                  border: '1px solid var(--border-subtle)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 'var(--space-500)',
+                }}
+              >
+                <label htmlFor="requester-transition-reason">
+                  {pendingTransition === 'CANCELLED'
+                    ? 'Mandatory cancellation reason (FR-34)'
+                    : 'Reason for reopening this ticket'}
+                </label>
+                <input
+                  id="requester-transition-reason"
+                  className="input"
+                  value={transitionReason}
+                  onChange={e => setTransitionReason(e.target.value)}
+                  required
+                />
+                <div style={{ display: 'flex', gap: 'var(--space-500)', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingTransition(null);
+                      setTransitionReason('');
+                    }}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    Back
+                  </button>
+                  <button type="submit" className="btn btn-primary btn-sm">
+                    {pendingTransition === 'CANCELLED' ? 'Confirm Cancellation' : 'Confirm Reopen'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {selectedTicket.duplicateOfTicketNumber && (
+              <div style={{ marginBottom: 'var(--space-1000)', fontSize: 'var(--fs-812)', color: 'var(--text-secondary)' }}>
+                <b>Marked Duplicate Of:</b> {selectedTicket.duplicateOfTicketNumber}
+              </div>
+            )}
+
+            {(selectedTicket.responseDeadline || selectedTicket.resolutionDeadline) && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--space-750)', marginBottom: 'var(--space-1250)', fontSize: 'var(--fs-750)', color: 'var(--text-secondary)' }}>
+                {selectedTicket.responseDeadline && (
+                  <div><b>Response Due:</b> {new Date(selectedTicket.responseDeadline).toLocaleString()}</div>
+                )}
+                {selectedTicket.resolutionDeadline && (
+                  <div><b>Resolution Due:</b> {new Date(selectedTicket.resolutionDeadline).toLocaleString()}</div>
+                )}
+                {selectedTicket.slaPausedTotalSeconds > 0 && (
+                  <div><b>SLA Paused:</b> {Math.round(selectedTicket.slaPausedTotalSeconds / 60)}m</div>
+                )}
+              </div>
+            )}
+
             {/* Conversation Comments Thread */}
             <div style={{ marginBottom: 'var(--space-1500)' }}>
               <h4 style={{ fontSize: 'var(--fs-950)', marginBottom: 'var(--space-750)', display: 'flex', alignItems: 'center', gap: 'var(--space-400)', color: 'var(--text-primary)' }}>
@@ -538,7 +801,7 @@ export const RequesterPortal: React.FC = () => {
                       fontSize: 'var(--fs-812)'
                     }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 'var(--space-250)' }}>
-                        <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{c.authorName} ({c.authorRole})</span>
+                        <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{c.authorName} ({c.authorRole || c.authorUsername || 'USER'})</span>
                         <span style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-700)' }}>
                           {new Date(c.createdAt).toLocaleTimeString()}
                         </span>
@@ -572,8 +835,8 @@ export const RequesterPortal: React.FC = () => {
               <TicketHistoryView ticketId={selectedTicket.id} />
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalDialog>
     </div>
   );
 };

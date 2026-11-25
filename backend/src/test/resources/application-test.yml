@@ -35,10 +35,18 @@ dos:
         secret: dos-assignment-webhook-test-secret-2026
         timestamp-tolerance-seconds: 300
         signature-verification-enabled: true
+    jira:
+      webhook:
+        secret: test-jira-webhook-secret
+    ado:
+      webhook:
+        secret: test-ado-webhook-secret
   triage:
     ai:
       confidence-threshold: 0.75
       timeout-seconds: 5
+    worker:
+      db-sweep-ms: 3600000
   storage:
     type: local
     local-dir: target/test-storage

@@ -6,10 +6,12 @@ import com.org.dos.support.auth.security.UserContext;
 import com.org.dos.support.auth.security.UserPrincipal;
 import com.org.dos.support.common.error.BusinessException;
 import com.org.dos.support.common.error.ErrorCode;
+import com.org.dos.support.integration.assignment.dto.AcceptTicketRequest;
 import com.org.dos.support.integration.assignment.dto.AssignmentHistoryResponse;
 import com.org.dos.support.integration.assignment.dto.EscalateTicketRequest;
 import com.org.dos.support.integration.assignment.dto.ReassignTicketRequest;
 import com.org.dos.support.integration.assignment.service.AssignmentService;
+import com.org.dos.support.ticket.dto.TicketResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -25,8 +27,7 @@ import java.util.Map;
  * Traceability: FR-11, FR-12, FR-17, FR-41
  */
 @RestController
-@RequestMapping("/api/v1/assignments")
-@Tag(name = "Assignments & Escalation", description = "Operations for reassignment and priority escalation")
+@Tag(name = "Assignments & Escalation", description = "Operations for ownership acceptance, reassignment, and priority escalation")
 public class AssignmentController {
 
     private final AssignmentService assignmentService;
@@ -42,7 +43,22 @@ public class AssignmentController {
         this.userContext = userContext;
     }
 
-    @PostMapping("/{ticketId}/reassign")
+    @PostMapping("/api/v1/tickets/{ticketId}/accept")
+    @PreAuthorize("hasAnyRole('RESOLVER', 'ADMINISTRATOR')")
+    @Operation(summary = "Accept ticket ownership", description = "Atomically assigns ticket ownership to the current resolver or administrator and transitions it to IN_PROGRESS")
+    public ResponseEntity<TicketResponse> acceptTicket(
+            @PathVariable Long ticketId,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch,
+            @Valid @RequestBody(required = false) AcceptTicketRequest request) {
+        UserPrincipal currentUser = userContext.getCurrentUser()
+                .orElseThrow(() -> new BusinessException(ErrorCode.ACCESS_DENIED, "Authentication required"));
+        TicketResponse response = assignmentService.acceptTicket(ticketId, request, ifMatch, currentUser);
+        return ResponseEntity.ok()
+                .eTag("\"" + (response.version() != null ? response.version() : 0) + "\"")
+                .body(response);
+    }
+
+    @PostMapping("/api/v1/assignments/{ticketId}/reassign")
     @PreAuthorize("hasAnyRole('SUPPORT_AGENT', 'RESOLVER', 'ADMINISTRATOR')")
     @Operation(summary = "Reassign ticket", description = "Reassigns a ticket to another department, team, or agent with a mandatory reason")
     public ResponseEntity<Map<String, Object>> reassignTicket(
@@ -57,7 +73,7 @@ public class AssignmentController {
         ));
     }
 
-    @PostMapping("/{ticketId}/escalate")
+    @PostMapping("/api/v1/assignments/{ticketId}/escalate")
     @PreAuthorize("hasAnyRole('SUPPORT_AGENT', 'RESOLVER', 'ADMINISTRATOR')")
     @Operation(summary = "Escalate ticket", description = "Escalates ticket priority and flags SLA risk")
     public ResponseEntity<Map<String, Object>> escalateTicket(
@@ -72,7 +88,7 @@ public class AssignmentController {
         ));
     }
 
-    @GetMapping("/{ticketId}/history")
+    @GetMapping("/api/v1/assignments/{ticketId}/history")
     @PreAuthorize("hasAnyRole('SUPPORT_AGENT', 'RESOLVER', 'ADMINISTRATOR')")
     @Operation(summary = "Get assignment history", description = "Returns complete chronological assignment and reassignment audit history")
     public ResponseEntity<List<AssignmentHistoryResponse>> getAssignmentHistory(@PathVariable Long ticketId) {

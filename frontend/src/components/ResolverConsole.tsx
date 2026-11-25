@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import type { TicketSummary, TicketDetail, TicketStatus } from '../types';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { TicketHistoryView } from './TicketHistoryView';
 import { TicketAttachmentsView } from './TicketAttachmentsView';
+import { ModalDialog } from './ModalDialog';
 import {
   Wrench,
   AlertOctagon,
@@ -17,17 +19,30 @@ import {
   RefreshCw,
   GitBranch,
   FileText,
+  UserCheck,
   X
 } from 'lucide-react';
 
 export const ResolverConsole: React.FC = () => {
+  const { user } = useAuth();
   const [tickets, setTickets] = useState<TicketSummary[]>([]);
   const [selectedTicket, setSelectedTicket] = useState<TicketSummary | null>(null);
   const [ticketDetail, setTicketDetail] = useState<TicketDetail | null>(null);
+  const [historyRefreshTrigger, setHistoryRefreshTrigger] = useState(0);
   const [statusFilter, setStatusFilter] = useState<string>('ACTIVE');
+  const [priorityFilter, setPriorityFilter] = useState<string>('');
+  const [slaStateFilter, setSlaStateFilter] = useState<string>('');
+  const [keywordFilter, setKeywordFilter] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Duplicate / Reject modal state
+  const [isDuplicateModalOpen, setIsDuplicateModalOpen] = useState(false);
+  const [duplicateOfTicketNumber, setDuplicateOfTicketNumber] = useState('');
+  const [duplicateReason, setDuplicateReason] = useState('');
+  const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
 
   // Resolution Modal State
   const [isResolveModalOpen, setIsResolveModalOpen] = useState(false);
@@ -36,15 +51,19 @@ export const ResolverConsole: React.FC = () => {
 
   // Jira Modal State
   const [isJiraModalOpen, setIsJiraModalOpen] = useState(false);
+  const [jiraMode, setJiraMode] = useState<'CREATE' | 'LINK'>('CREATE');
   const [jiraProjectKey, setJiraProjectKey] = useState('PROJ');
   const [jiraIssueType, setJiraIssueType] = useState('Bug');
   const [jiraSummary, setJiraSummary] = useState('');
+  const [jiraExternalKey, setJiraExternalKey] = useState('');
 
   // Azure DevOps Modal State
   const [isAdoModalOpen, setIsAdoModalOpen] = useState(false);
+  const [adoMode, setAdoMode] = useState<'CREATE' | 'LINK'>('CREATE');
   const [adoProject, setAdoProject] = useState('Operations');
   const [adoWorkItemType, setAdoWorkItemType] = useState('Bug');
   const [adoTitle, setAdoTitle] = useState('');
+  const [adoExternalKey, setAdoExternalKey] = useState('');
 
   // Comment State
   const [commentText, setCommentText] = useState('');
@@ -65,12 +84,16 @@ export const ResolverConsole: React.FC = () => {
   const loadTickets = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.getTickets({ size: 100 });
+      const res = await api.getTickets({
+        status: statusFilter !== 'ACTIVE' && statusFilter !== 'ALL' ? statusFilter : undefined,
+        priority: priorityFilter || undefined,
+        slaState: slaStateFilter || undefined,
+        keyword: keywordFilter.trim() || undefined,
+        size: 100,
+      });
       let all = res.content || [];
       if (statusFilter === 'ACTIVE') {
-        all = all.filter(t => ['TRIAGED', 'ASSIGNED', 'IN_PROGRESS', 'PENDING_REQUESTER'].includes(t.status));
-      } else if (statusFilter !== 'ALL') {
-        all = all.filter(t => t.status === statusFilter);
+        all = all.filter(t => ['CLASSIFIED', 'ASSIGNMENT_PENDING', 'ASSIGNED', 'IN_PROGRESS', 'PENDING_REQUESTER'].includes(t.status));
       }
       setTickets(all);
       if (all.length > 0 && !selectedTicket) {
@@ -81,17 +104,21 @@ export const ResolverConsole: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, selectedTicket, selectTicket]);
+  }, [statusFilter, priorityFilter, slaStateFilter, keywordFilter, selectedTicket, selectTicket]);
 
   useEffect(() => {
     let active = true;
-    api.getTickets({ size: 100 }).then(res => {
+    api.getTickets({
+      status: statusFilter !== 'ACTIVE' && statusFilter !== 'ALL' ? statusFilter : undefined,
+      priority: priorityFilter || undefined,
+      slaState: slaStateFilter || undefined,
+      keyword: keywordFilter.trim() || undefined,
+      size: 100,
+    }).then(res => {
       if (!active) return;
       let all = res.content || [];
       if (statusFilter === 'ACTIVE') {
-        all = all.filter(t => ['TRIAGED', 'ASSIGNED', 'IN_PROGRESS', 'PENDING_REQUESTER'].includes(t.status));
-      } else if (statusFilter !== 'ALL') {
-        all = all.filter(t => t.status === statusFilter);
+        all = all.filter(t => ['CLASSIFIED', 'ASSIGNMENT_PENDING', 'ASSIGNED', 'IN_PROGRESS', 'PENDING_REQUESTER'].includes(t.status));
       }
       setTickets(all);
       if (all.length > 0) {
@@ -113,9 +140,60 @@ export const ResolverConsole: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [statusFilter, selectTicket]);
+  }, [statusFilter, priorityFilter, slaStateFilter, keywordFilter, selectTicket]);
 
-  const handleTransition = async (targetStatus: TicketStatus, reason?: string, resSummary?: string, rcCategory?: string) => {
+  const isTicketAcceptable = (ticket: TicketSummary): boolean => {
+    if (['ASSIGNMENT_PENDING', 'ASSIGNED', 'REOPENED'].includes(ticket.status)) {
+      return true;
+    }
+    return ticket.status === 'IN_PROGRESS' && !ticket.assignedUserId && !ticket.assignedUserName;
+  };
+
+  const isOwnedByCurrentUser = (ticket: TicketSummary): boolean => {
+    if (ticket.assignedUserId && user?.id) {
+      return ticket.assignedUserId === user.id;
+    }
+    if (!ticket.assignedUserId && ticket.assignedUserName && user?.fullName) {
+      return ticket.assignedUserName === user.fullName;
+    }
+    return false;
+  };
+
+  const handleAcceptTicket = async (ticket: TicketSummary) => {
+    setActionLoading(true);
+    try {
+      const updated = await api.acceptTicket(ticket.id, ticket.version);
+      setTicketDetail(updated);
+      setSelectedTicket(updated);
+      setHistoryRefreshTrigger(prev => prev + 1);
+      setNotification({ type: 'success', message: `Ownership accepted for ${updated.ticketNumber}` });
+      await loadTickets();
+    } catch (err: any) {
+      const status = err?.status ?? err?.response?.status;
+      if (status === 409) {
+        setNotification({
+          type: 'error',
+          message: err?.message || 'Ticket was modified or accepted by another user. Reloading latest state...',
+        });
+        await loadTickets();
+        if (selectedTicket?.id === ticket.id) {
+          void selectTicket(ticket);
+        }
+      } else {
+        setNotification({ type: 'error', message: err?.message || 'Failed to accept ticket ownership' });
+      }
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleTransition = async (
+    targetStatus: TicketStatus,
+    reason?: string,
+    resSummary?: string,
+    rcCategory?: string,
+    dupTarget?: string
+  ) => {
     if (!selectedTicket) return;
     setActionLoading(true);
     try {
@@ -124,13 +202,21 @@ export const ResolverConsole: React.FC = () => {
         targetStatus,
         reason,
         resSummary,
-        rcCategory
+        rcCategory,
+        dupTarget,
+        ticketDetail?.version
       );
       setTicketDetail(updated);
       setSelectedTicket(updated);
+      setHistoryRefreshTrigger(prev => prev + 1);
       setNotification({ type: 'success', message: `Ticket moved to ${targetStatus} successfully!` });
       setIsResolveModalOpen(false);
+      setIsDuplicateModalOpen(false);
+      setIsRejectModalOpen(false);
       setResolutionSummary('');
+      setDuplicateOfTicketNumber('');
+      setDuplicateReason('');
+      setRejectReason('');
       await loadTickets();
     } catch (err: any) {
       setNotification({ type: 'error', message: err.message || 'Transition failed' });
@@ -150,15 +236,18 @@ export const ResolverConsole: React.FC = () => {
 
   const handleCreateJira = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedTicket || !jiraProjectKey.trim() || !jiraSummary.trim()) return;
+    if (!selectedTicket) return;
     setActionLoading(true);
     try {
-      const res = await api.createJiraIssue(selectedTicket.id, jiraProjectKey.trim(), jiraIssueType, jiraSummary.trim());
-      setNotification({ type: 'success', message: `Jira Issue Created: ${res.externalKey || 'Success'}` });
+      const res = jiraMode === 'LINK'
+        ? await api.linkJiraIssue(selectedTicket.id, jiraExternalKey.trim())
+        : await api.createJiraIssue(selectedTicket.id, jiraProjectKey.trim(), jiraIssueType, jiraSummary.trim());
+      setNotification({ type: 'success', message: `Jira Issue Linked: ${res.externalKey || 'Success'}` });
       setIsJiraModalOpen(false);
+      setJiraExternalKey('');
       if (selectedTicket) selectTicket(selectedTicket);
     } catch (err: any) {
-      setNotification({ type: 'error', message: err.message || 'Failed to create Jira issue' });
+      setNotification({ type: 'error', message: err.message || 'Failed to link Jira issue' });
     } finally {
       setActionLoading(false);
     }
@@ -166,18 +255,53 @@ export const ResolverConsole: React.FC = () => {
 
   const handleCreateAdo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedTicket || !adoProject.trim() || !adoTitle.trim()) return;
+    if (!selectedTicket) return;
     setActionLoading(true);
     try {
-      const res = await api.createAdoWorkItem(selectedTicket.id, adoProject.trim(), adoWorkItemType, adoTitle.trim());
-      setNotification({ type: 'success', message: `Azure DevOps Work Item Created: ${res.externalKey || 'Success'}` });
+      const res = adoMode === 'LINK'
+        ? await api.linkAdoWorkItem(selectedTicket.id, adoExternalKey.trim())
+        : await api.createAdoWorkItem(selectedTicket.id, adoProject.trim(), adoWorkItemType, adoTitle.trim());
+      setNotification({ type: 'success', message: `Azure DevOps Item Linked: ${res.externalKey || 'Success'}` });
       setIsAdoModalOpen(false);
+      setAdoExternalKey('');
       if (selectedTicket) selectTicket(selectedTicket);
     } catch (err: any) {
-      setNotification({ type: 'error', message: err.message || 'Failed to create ADO item' });
+      setNotification({ type: 'error', message: err.message || 'Failed to link ADO item' });
     } finally {
       setActionLoading(false);
     }
+  };
+
+  const handleSyncExternalStatus = async (systemType: string) => {
+    if (!selectedTicket) return;
+    setActionLoading(true);
+    try {
+      if (systemType === 'JIRA') {
+        await api.syncJiraStatus(selectedTicket.id);
+      } else {
+        await api.syncAdoStatus(selectedTicket.id);
+      }
+      setNotification({ type: 'success', message: `${systemType} status synchronized!` });
+      selectTicket(selectedTicket);
+    } catch (err: any) {
+      setNotification({ type: 'error', message: err.message || `Failed to sync ${systemType}` });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleOpenRejectModal = () => {
+    setRejectReason('');
+    setIsRejectModalOpen(true);
+  };
+
+  const handleRejectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectReason.trim()) {
+      setNotification({ type: 'error', message: 'Rejection justification reason is mandatory (FR-34)' });
+      return;
+    }
+    await handleTransition('REJECTED', rejectReason.trim());
   };
 
   const handleAddComment = async (e: React.FormEvent) => {
@@ -201,16 +325,25 @@ export const ResolverConsole: React.FC = () => {
     <div style={{ maxWidth: 1400, margin: 'var(--space-2000) auto', padding: '0 var(--space-1500)' }}>
       {/* Notifications */}
       {notification && (
-        <div className={`notice notice-${notification.type === 'success' ? 'success' : 'error'}`} role="status">
+        <div
+          className={`notice notice-${notification.type === 'success' ? 'success' : 'error'}`}
+          role={notification.type === 'error' ? 'alert' : 'status'}
+        >
           <span>{notification.message}</span>
-          <button onClick={() => setNotification(null)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>
-            <X size={18} />
+          <button
+            type="button"
+            onClick={() => setNotification(null)}
+            aria-label="Dismiss notification"
+            className="icon-btn-hit"
+            style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}
+          >
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
       )}
 
       {/* Header bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-1500)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-1000)', marginBottom: 'var(--space-1500)' }}>
         <div>
           <h1 style={{ fontSize: 'var(--fs-1750)', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-750)' }}>
             <Wrench color="var(--primary)" size={26} />
@@ -220,7 +353,41 @@ export const ResolverConsole: React.FC = () => {
             Manage assigned incidents, track SLA countdowns, pause/resume timelines, and link bugs to Jira &amp; Azure DevOps.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 'var(--space-750)' }}>
+        <div style={{ display: 'flex', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
+          <input
+            type="text"
+            className="input"
+            style={{ width: 180 }}
+            aria-label="Search assigned tickets by keyword"
+            placeholder="Keyword / ID..."
+            value={keywordFilter}
+            onChange={(e) => setKeywordFilter(e.target.value)}
+          />
+          <select
+            aria-label="Filter tickets by priority"
+            className="input"
+            style={{ width: 'auto' }}
+            value={priorityFilter}
+            onChange={(e) => setPriorityFilter(e.target.value)}
+          >
+            <option value="">All Priorities</option>
+            <option value="P1">P1</option>
+            <option value="P2">P2</option>
+            <option value="P3">P3</option>
+            <option value="P4">P4</option>
+          </select>
+          <select
+            aria-label="Filter tickets by SLA state"
+            className="input"
+            style={{ width: 'auto' }}
+            value={slaStateFilter}
+            onChange={(e) => setSlaStateFilter(e.target.value)}
+          >
+            <option value="">All SLA States</option>
+            <option value="ON_TRACK">On Track</option>
+            <option value="AT_RISK">At Risk</option>
+            <option value="BREACHED">Breached</option>
+          </select>
           <select
             aria-label="Filter tickets by status"
             className="input"
@@ -273,42 +440,80 @@ export const ResolverConsole: React.FC = () => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-750)' }}>
               {tickets.map(ticket => {
                 const isSelected = selectedTicket?.id === ticket.id;
+                const ownedByYou = isOwnedByCurrentUser(ticket);
+                const acceptable = isTicketAcceptable(ticket);
                 return (
-                  <button
-                    type="button"
+                  <div
                     key={ticket.id}
-                    onClick={() => selectTicket(ticket)}
-                    aria-pressed={isSelected}
                     className={`list-item${isSelected ? " is-selected" : ""}`}
+                    style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-450)' }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--space-350)' }}>
-                      <span style={{ fontWeight: 700, fontSize: 'var(--fs-850)', color: 'var(--primary)' }}>
-                        {ticket.ticketNumber}
-                      </span>
-                      <div style={{ display: 'flex', gap: 'var(--space-350)' }}>
-                        {ticket.slaBreached && (
-                          <span className="badge badge-danger" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-200)' }}>
-                            <AlertOctagon size={11} /> BREACHED
-                          </span>
-                        )}
-                        {!ticket.slaBreached && ticket.slaAtRisk && (
-                          <span className="badge badge-warning" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-200)' }}>
-                            <AlertTriangle size={11} /> AT RISK
-                          </span>
-                        )}
-                        <span className={`badge badge-${ticket.priority?.toLowerCase() || 'p3'}`}>
-                          {ticket.priority || 'P3'}
+                    <button
+                      type="button"
+                      onClick={() => selectTicket(ticket)}
+                      aria-pressed={isSelected}
+                      style={{
+                        display: 'block',
+                        width: '100%',
+                        textAlign: 'left',
+                        background: 'transparent',
+                        border: 'none',
+                        padding: 0,
+                        cursor: 'pointer',
+                        color: 'inherit',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--space-350)' }}>
+                        <span style={{ fontWeight: 700, fontSize: 'var(--fs-850)', color: 'var(--primary)' }}>
+                          {ticket.ticketNumber}
                         </span>
+                        <div style={{ display: 'flex', gap: 'var(--space-350)' }}>
+                          {ticket.slaBreached && (
+                            <span className="badge badge-danger" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-200)' }}>
+                              <AlertOctagon size={11} /> BREACHED
+                            </span>
+                          )}
+                          {!ticket.slaBreached && ticket.slaAtRisk && (
+                            <span className="badge badge-warning" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-200)' }}>
+                              <AlertTriangle size={11} /> AT RISK
+                            </span>
+                          )}
+                          <span className={`badge badge-${ticket.priority?.toLowerCase() || 'p3'}`}>
+                            {ticket.priority || 'P3'}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                    <div style={{ fontWeight: 600, fontSize: 'var(--fs-900)', marginBottom: 'var(--space-400)', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {ticket.title}
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 'var(--fs-750)', color: 'var(--text-muted)' }}>
-                      <span className="badge badge-secondary">{ticket.status}</span>
-                      <span>{ticket.requesterName}</span>
-                    </div>
-                  </button>
+                      <div style={{ fontWeight: 600, fontSize: 'var(--fs-900)', marginBottom: 'var(--space-400)', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {ticket.title}
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-350)', flexWrap: 'wrap', fontSize: 'var(--fs-750)', color: 'var(--text-muted)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-300)', flexWrap: 'wrap' }}>
+                          <span className="badge badge-secondary">{ticket.status}</span>
+                          {ownedByYou ? (
+                            <span className="badge badge-success">Owned by You</span>
+                          ) : ticket.assignedUserName ? (
+                            <span className="badge badge-info">Assigned: {ticket.assignedUserName}</span>
+                          ) : (
+                            <span className="badge badge-warning">Unassigned (Dept Queue)</span>
+                          )}
+                        </div>
+                        <span>{ticket.requesterName}</span>
+                      </div>
+                    </button>
+                    {acceptable && (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleAcceptTicket(ticket)}
+                          disabled={actionLoading}
+                          className="btn btn-primary btn-sm"
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-300)' }}
+                        >
+                          <UserCheck size={13} aria-hidden="true" /> Accept Ticket
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -322,13 +527,20 @@ export const ResolverConsole: React.FC = () => {
             <div className="card" style={{ padding: 'var(--space-1500)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--space-1250)' }}>
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-750)', marginBottom: 'var(--space-350)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-750)', flexWrap: 'wrap', marginBottom: 'var(--space-350)' }}>
                     <span style={{ fontSize: 'var(--fs-1350)', fontWeight: 800, color: 'var(--primary)' }}>
                       {ticketDetail.ticketNumber}
                     </span>
                     <span className="badge badge-info">{ticketDetail.submissionType}</span>
                     <span className={`badge badge-${ticketDetail.priority?.toLowerCase() || 'p3'}`}>{ticketDetail.priority}</span>
                     <span className="badge badge-secondary">{ticketDetail.status}</span>
+                    {isOwnedByCurrentUser(ticketDetail) ? (
+                      <span className="badge badge-success">Owned by You</span>
+                    ) : ticketDetail.assignedUserName ? (
+                      <span className="badge badge-info">Assigned: {ticketDetail.assignedUserName}</span>
+                    ) : (
+                      <span className="badge badge-warning">Unassigned (Dept Queue)</span>
+                    )}
                   </div>
                   <h2 style={{ fontSize: 'var(--fs-1300)', fontWeight: 700, margin: '0 0 var(--space-500) 0' }}>
                     {ticketDetail.title}
@@ -337,8 +549,21 @@ export const ResolverConsole: React.FC = () => {
 
                 {/* State Transition Action Bar */}
                 <div style={{ display: 'flex', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
-                  {(ticketDetail.status === 'ASSIGNED' || ticketDetail.status === 'TRIAGED') && (
+                  {isTicketAcceptable(ticketDetail) && (
                     <button
+                      type="button"
+                      onClick={() => handleAcceptTicket(ticketDetail)}
+                      disabled={actionLoading}
+                      className="btn btn-primary"
+                      style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-400)' }}
+                    >
+                      <UserCheck size={15} aria-hidden="true" /> Accept Ticket
+                    </button>
+                  )}
+
+                  {ticketDetail.status === 'CLASSIFIED' && (
+                    <button
+                      type="button"
                       onClick={() => handleTransition('IN_PROGRESS', 'Resolver accepted and initiated investigation')}
                       disabled={actionLoading}
                       className="btn btn-primary"
@@ -378,6 +603,28 @@ export const ResolverConsole: React.FC = () => {
                     >
                       <Play size={15} /> Resume Work (Unpause SLA)
                     </button>
+                  )}
+
+                  {(ticketDetail.status === 'ASSIGNED' || ticketDetail.status === 'IN_PROGRESS') && (
+                    <>
+                      <button
+                        onClick={() => setIsDuplicateModalOpen(true)}
+                        disabled={actionLoading}
+                        className="btn btn-secondary"
+                        style={{ fontSize: 'var(--fs-800)' }}
+                      >
+                        Mark Duplicate
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenRejectModal}
+                        disabled={actionLoading}
+                        className="btn btn-secondary"
+                        style={{ fontSize: 'var(--fs-800)' }}
+                      >
+                        Reject
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -442,6 +689,12 @@ export const ResolverConsole: React.FC = () => {
                 <div><span style={{ color: 'var(--text-muted)' }}>Email: </span><b>{ticketDetail.requesterEmail}</b></div>
                 <div><span style={{ color: 'var(--text-muted)' }}>Location: </span><b>{ticketDetail.requesterLocation}</b></div>
                 <div><span style={{ color: 'var(--text-muted)' }}>Team: </span><b>{ticketDetail.assignedTeam || 'Unassigned'}</b></div>
+                {ticketDetail.requesterContactPhone && (
+                  <div><span style={{ color: 'var(--text-muted)' }}>Phone: </span><b>{ticketDetail.requesterContactPhone}</b></div>
+                )}
+                {ticketDetail.firstRespondedAt && (
+                  <div><span style={{ color: 'var(--text-muted)' }}>First Response: </span><b>{new Date(ticketDetail.firstRespondedAt).toLocaleString()}</b></div>
+                )}
               </div>
 
               {/* Attached Visual Evidence (F-5A1-02) */}
@@ -495,6 +748,36 @@ export const ResolverConsole: React.FC = () => {
               <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', margin: 0 }}>
                 Directly spin up corresponding defect tracking items in enterprise project management backends with automatic bi-directional webhook status synchronisation.
               </p>
+              {ticketDetail.integrationLinks && ticketDetail.integrationLinks.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)', marginTop: 'var(--space-1000)' }}>
+                  {ticketDetail.integrationLinks.map(link => (
+                    <div key={link.id} style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: 'var(--space-600) var(--space-850)',
+                      background: 'var(--bg-primary)',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-subtle)',
+                      fontSize: 'var(--fs-812)'
+                    }}>
+                      <div>
+                        <span className="badge badge-info" style={{ marginRight: 'var(--space-400)' }}>{link.systemType}</span>
+                        <b>{link.externalKey}</b>
+                        <span style={{ color: 'var(--text-muted)', marginLeft: 'var(--space-400)' }}>({link.syncStatus})</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSyncExternalStatus(link.systemType)}
+                        disabled={actionLoading}
+                        className="btn btn-secondary btn-sm"
+                      >
+                        <RefreshCw size={12} /> Sync Status
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Comments & Activity Log */}
@@ -576,7 +859,7 @@ export const ResolverConsole: React.FC = () => {
 
             {/* Lifecycle Transition History (F-12) */}
             <div style={{ marginTop: 'var(--space-250)' }}>
-              <TicketHistoryView ticketId={ticketDetail.id} />
+              <TicketHistoryView ticketId={ticketDetail.id} refreshTrigger={historyRefreshTrigger} />
             </div>
           </div>
         ) : (
@@ -588,209 +871,334 @@ export const ResolverConsole: React.FC = () => {
         )}
       </div>
 
+      {/* Reject Ticket Modal (FR-34) */}
+      <ModalDialog
+        isOpen={Boolean(isRejectModalOpen && selectedTicket)}
+        onClose={() => setIsRejectModalOpen(false)}
+        title={selectedTicket ? `Reject Ticket ${selectedTicket.ticketNumber}` : 'Reject Ticket'}
+        maxWidth="480px"
+      >
+        {selectedTicket && (
+          <form onSubmit={handleRejectSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
+            <div>
+              <label htmlFor="resolverconsole-reject-reason" className="form-label">Mandatory Rejection Reason (FR-34) *</label>
+              <textarea
+                id="resolverconsole-reject-reason"
+                className="input"
+                rows={3}
+                placeholder="Provide detailed justification for rejecting this ticket..."
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                required
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', flexWrap: 'wrap' }}>
+              <button type="button" onClick={() => setIsRejectModalOpen(false)} className="btn btn-secondary">
+                Cancel
+              </button>
+              <button type="submit" disabled={actionLoading} className="btn btn-primary">
+                Confirm Rejection
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
+
+      {/* Mark Duplicate Modal */}
+      <ModalDialog
+        isOpen={Boolean(isDuplicateModalOpen && selectedTicket)}
+        onClose={() => setIsDuplicateModalOpen(false)}
+        title={selectedTicket ? `Mark ${selectedTicket.ticketNumber} as Duplicate` : 'Mark as Duplicate'}
+        maxWidth="480px"
+      >
+        {selectedTicket && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!duplicateOfTicketNumber.trim() || !duplicateReason.trim()) return;
+              handleTransition('DUPLICATE', duplicateReason.trim(), undefined, undefined, duplicateOfTicketNumber.trim());
+            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}
+          >
+            <div>
+              <label htmlFor="resolverconsole-dup-target" className="form-label">Original Ticket Number *</label>
+              <input
+                id="resolverconsole-dup-target"
+                type="text"
+                className="input"
+                placeholder="e.g. DOS-20261125-0001"
+                value={duplicateOfTicketNumber}
+                onChange={(e) => setDuplicateOfTicketNumber(e.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="resolverconsole-dup-reason" className="form-label">Reason *</label>
+              <textarea
+                id="resolverconsole-dup-reason"
+                className="input"
+                rows={3}
+                value={duplicateReason}
+                onChange={(e) => setDuplicateReason(e.target.value)}
+                required
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', flexWrap: 'wrap' }}>
+              <button type="button" onClick={() => setIsDuplicateModalOpen(false)} className="btn btn-secondary">
+                Cancel
+              </button>
+              <button type="submit" disabled={actionLoading} className="btn btn-primary">
+                Confirm Duplicate
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
+
       {/* Resolution Modal */}
-      {isResolveModalOpen && (
-        <div className="modal-overlay">
-          <div className="card" style={{ width: '100%', maxWidth: 520, padding: 'var(--space-1750)' }}>
-            <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-500) 0', display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
-              <CheckCircle2 size={20} color="var(--success)" />
-              Resolve Ticket {selectedTicket?.ticketNumber}
-            </h2>
-            <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', marginBottom: 'var(--space-1250)' }}>
-              Finalize resolution details and classify the root cause for reporting and analytics.
-            </p>
+      <ModalDialog
+        isOpen={isResolveModalOpen}
+        onClose={() => setIsResolveModalOpen(false)}
+        title={`Resolve Ticket ${selectedTicket?.ticketNumber ?? ''}`}
+        maxWidth="520px"
+      >
+        <div>
+          <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', marginBottom: 'var(--space-1250)' }}>
+            Finalize resolution details and classify the root cause for reporting and analytics.
+          </p>
 
-            <form onSubmit={handleResolveSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
-              <div>
-                <label htmlFor="resolverconsole-field-1" className="form-label">Root Cause Category *</label>
-                <select id="resolverconsole-field-1"
-                  className="input"
-                  value={rootCauseCategory}
-                  onChange={(e) => setRootCauseCategory(e.target.value)}
-                  required
-                >
-                  <option value="CODE_DEFECT">Code Defect / Software Bug</option>
-                  <option value="INFRASTRUCTURE">Infrastructure / Hardware Outage</option>
-                  <option value="CONFIGURATION">Configuration / Environment Drift</option>
-                  <option value="USER_ERROR">User Error / Misunderstanding</option>
-                  <option value="THIRD_PARTY">Third-Party Vendor / External API</option>
-                  <option value="DATA_CORRUPTION">Data Corruption / Database Issue</option>
-                  <option value="OTHER">Other / Uncategorized</option>
-                </select>
-              </div>
+          <form onSubmit={handleResolveSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
+            <div>
+              <label htmlFor="resolverconsole-field-1" className="form-label">Root Cause Category *</label>
+              <select id="resolverconsole-field-1"
+                className="input"
+                value={rootCauseCategory}
+                onChange={(e) => setRootCauseCategory(e.target.value)}
+                required
+              >
+                <option value="CODE_DEFECT">Code Defect / Software Bug</option>
+                <option value="INFRASTRUCTURE">Infrastructure / Hardware Outage</option>
+                <option value="CONFIGURATION">Configuration / Environment Drift</option>
+                <option value="USER_ERROR">User Error / Misunderstanding</option>
+                <option value="THIRD_PARTY">Third-Party Vendor / External API</option>
+                <option value="DATA_CORRUPTION">Data Corruption / Database Issue</option>
+                <option value="OTHER">Other / Uncategorized</option>
+              </select>
+            </div>
 
-              <div>
-                <label htmlFor="resolverconsole-field-2" className="form-label">Resolution Summary *</label>
-                <textarea id="resolverconsole-field-2"
-                  className="input"
-                  rows={4}
-                  placeholder="Describe how the problem was remediated, patches deployed, or workarounds applied..."
-                  value={resolutionSummary}
-                  onChange={(e) => setResolutionSummary(e.target.value)}
-                  required
-                />
-              </div>
+            <div>
+              <label htmlFor="resolverconsole-field-2" className="form-label">Resolution Summary *</label>
+              <textarea id="resolverconsole-field-2"
+                className="input"
+                rows={4}
+                placeholder="Describe how the problem was remediated, patches deployed, or workarounds applied..."
+                value={resolutionSummary}
+                onChange={(e) => setResolutionSummary(e.target.value)}
+                required
+              />
+            </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsResolveModalOpen(false)}
-                  className="btn btn-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={actionLoading}
-                  className="btn btn-primary"
-                >
-                  Confirm Resolution
-                </button>
-              </div>
-            </form>
-          </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setIsResolveModalOpen(false)}
+                className="btn btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={actionLoading}
+                className="btn btn-primary"
+              >
+                Confirm Resolution
+              </button>
+            </div>
+          </form>
         </div>
-      )}
+      </ModalDialog>
 
       {/* Jira Modal */}
-      {isJiraModalOpen && (
-        <div className="modal-overlay">
-          <div className="card" style={{ width: '100%', maxWidth: 480, padding: 'var(--space-1750)' }}>
-            <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-500) 0', display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
-              <ExternalLink size={20} color="var(--primary)" />
-              Create Jira Defect
-            </h2>
-            <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', marginBottom: 'var(--space-1250)' }}>
-              Push issue details into corporate Jira repository.
-            </p>
+      <ModalDialog
+        isOpen={isJiraModalOpen}
+        onClose={() => setIsJiraModalOpen(false)}
+        title="Create Jira Defect"
+        maxWidth="480px"
+      >
+        <div>
+          <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', marginBottom: 'var(--space-1250)' }}>
+            Push issue details into corporate Jira repository.
+          </p>
 
-            <form onSubmit={handleCreateJira} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
-              <div className="two-col" style={{ gap: 'var(--space-1000)' }}>
-                <div>
-                  <label htmlFor="resolverconsole-field-3" className="form-label">Project Key *</label>
-                  <input id="resolverconsole-field-3"
-                    type="text"
-                    className="input"
-                    value={jiraProjectKey}
-                    onChange={(e) => setJiraProjectKey(e.target.value)}
-                    required
-                  />
-                </div>
-                <div>
-                  <label htmlFor="resolverconsole-field-4" className="form-label">Issue Type *</label>
-                  <select id="resolverconsole-field-4"
-                    className="input"
-                    value={jiraIssueType}
-                    onChange={(e) => setJiraIssueType(e.target.value)}
-                  >
-                    <option value="Bug">Bug</option>
-                    <option value="Task">Task</option>
-                    <option value="Incident">Incident</option>
-                  </select>
-                </div>
+          <form onSubmit={handleCreateJira} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
+            <div>
+              <div style={{ display: 'flex', gap: 'var(--space-500)', marginBottom: 'var(--space-750)', flexWrap: 'wrap' }}>
+                <button type="button" onClick={() => setJiraMode('CREATE')} className={`tab-btn${jiraMode === 'CREATE' ? ' is-active' : ''}`}>Create New</button>
+                <button type="button" onClick={() => setJiraMode('LINK')} className={`tab-btn${jiraMode === 'LINK' ? ' is-active' : ''}`}>Link Existing Key</button>
               </div>
-
+            </div>
+            {jiraMode === 'LINK' ? (
               <div>
-                <label htmlFor="resolverconsole-field-5" className="form-label">Summary *</label>
-                <input id="resolverconsole-field-5"
+                <label htmlFor="resolverconsole-jira-link-key" className="form-label">Existing Jira Key *</label>
+                <input id="resolverconsole-jira-link-key"
                   type="text"
                   className="input"
-                  value={jiraSummary}
-                  onChange={(e) => setJiraSummary(e.target.value)}
+                  placeholder="e.g. PROJ-1024"
+                  value={jiraExternalKey}
+                  onChange={(e) => setJiraExternalKey(e.target.value)}
                   required
                 />
               </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsJiraModalOpen(false)}
-                  className="btn btn-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={actionLoading}
-                  className="btn btn-primary"
-                >
-                  Create Jira Issue
-                </button>
+            ) : (
+              <>
+            <div className="two-col" style={{ gap: 'var(--space-1000)' }}>
+              <div>
+                <label htmlFor="resolverconsole-field-3" className="form-label">Project Key *</label>
+                <input id="resolverconsole-field-3"
+                  type="text"
+                  className="input"
+                  value={jiraProjectKey}
+                  onChange={(e) => setJiraProjectKey(e.target.value)}
+                  required
+                />
               </div>
-            </form>
-          </div>
+              <div>
+                <label htmlFor="resolverconsole-field-4" className="form-label">Issue Type *</label>
+                <select id="resolverconsole-field-4"
+                  className="input"
+                  value={jiraIssueType}
+                  onChange={(e) => setJiraIssueType(e.target.value)}
+                >
+                  <option value="Bug">Bug</option>
+                  <option value="Task">Task</option>
+                  <option value="Incident">Incident</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="resolverconsole-field-5" className="form-label">Summary *</label>
+              <input id="resolverconsole-field-5"
+                type="text"
+                className="input"
+                value={jiraSummary}
+                onChange={(e) => setJiraSummary(e.target.value)}
+                required
+              />
+            </div>
+              </>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setIsJiraModalOpen(false)}
+                className="btn btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={actionLoading}
+                className="btn btn-primary"
+              >
+                Create Jira Issue
+              </button>
+            </div>
+          </form>
         </div>
-      )}
+      </ModalDialog>
 
       {/* Azure DevOps Modal */}
-      {isAdoModalOpen && (
-        <div className="modal-overlay">
-          <div className="card" style={{ width: '100%', maxWidth: 480, padding: 'var(--space-1750)' }}>
-            <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-500) 0', display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
-              <ExternalLink size={20} color="var(--primary)" />
-              Create Azure DevOps Work Item
-            </h2>
-            <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', marginBottom: 'var(--space-1250)' }}>
-              Create tracking entity in Azure DevOps project board.
-            </p>
+      <ModalDialog
+        isOpen={isAdoModalOpen}
+        onClose={() => setIsAdoModalOpen(false)}
+        title="Create Azure DevOps Work Item"
+        maxWidth="480px"
+      >
+        <div>
+          <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', marginBottom: 'var(--space-1250)' }}>
+            Create tracking entity in Azure DevOps project board.
+          </p>
 
-            <form onSubmit={handleCreateAdo} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
-              <div className="two-col" style={{ gap: 'var(--space-1000)' }}>
-                <div>
-                  <label htmlFor="resolverconsole-field-6" className="form-label">Project *</label>
-                  <input id="resolverconsole-field-6"
-                    type="text"
-                    className="input"
-                    value={adoProject}
-                    onChange={(e) => setAdoProject(e.target.value)}
-                    required
-                  />
-                </div>
-                <div>
-                  <label htmlFor="resolverconsole-field-7" className="form-label">Work Item Type *</label>
-                  <select id="resolverconsole-field-7"
-                    className="input"
-                    value={adoWorkItemType}
-                    onChange={(e) => setAdoWorkItemType(e.target.value)}
-                  >
-                    <option value="Bug">Bug</option>
-                    <option value="Issue">Issue</option>
-                    <option value="Task">Task</option>
-                  </select>
-                </div>
+          <form onSubmit={handleCreateAdo} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
+            <div>
+              <div style={{ display: 'flex', gap: 'var(--space-500)', marginBottom: 'var(--space-750)', flexWrap: 'wrap' }}>
+                <button type="button" onClick={() => setAdoMode('CREATE')} className={`tab-btn${adoMode === 'CREATE' ? ' is-active' : ''}`}>Create New</button>
+                <button type="button" onClick={() => setAdoMode('LINK')} className={`tab-btn${adoMode === 'LINK' ? ' is-active' : ''}`}>Link Existing ID</button>
               </div>
-
+            </div>
+            {adoMode === 'LINK' ? (
               <div>
-                <label htmlFor="resolverconsole-field-8" className="form-label">Title *</label>
-                <input id="resolverconsole-field-8"
+                <label htmlFor="resolverconsole-ado-link-key" className="form-label">Existing Work Item ID *</label>
+                <input id="resolverconsole-ado-link-key"
                   type="text"
                   className="input"
-                  value={adoTitle}
-                  onChange={(e) => setAdoTitle(e.target.value)}
+                  placeholder="e.g. 4201"
+                  value={adoExternalKey}
+                  onChange={(e) => setAdoExternalKey(e.target.value)}
                   required
                 />
               </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsAdoModalOpen(false)}
-                  className="btn btn-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={actionLoading}
-                  className="btn btn-primary"
-                >
-                  Create Work Item
-                </button>
+            ) : (
+              <>
+            <div className="two-col" style={{ gap: 'var(--space-1000)' }}>
+              <div>
+                <label htmlFor="resolverconsole-field-6" className="form-label">Project *</label>
+                <input id="resolverconsole-field-6"
+                  type="text"
+                  className="input"
+                  value={adoProject}
+                  onChange={(e) => setAdoProject(e.target.value)}
+                  required
+                />
               </div>
-            </form>
-          </div>
+              <div>
+                <label htmlFor="resolverconsole-field-7" className="form-label">Work Item Type *</label>
+                <select id="resolverconsole-field-7"
+                  className="input"
+                  value={adoWorkItemType}
+                  onChange={(e) => setAdoWorkItemType(e.target.value)}
+                >
+                  <option value="Bug">Bug</option>
+                  <option value="Issue">Issue</option>
+                  <option value="Task">Task</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="resolverconsole-field-8" className="form-label">Title *</label>
+              <input id="resolverconsole-field-8"
+                type="text"
+                className="input"
+                value={adoTitle}
+                onChange={(e) => setAdoTitle(e.target.value)}
+                required
+              />
+            </div>
+              </>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setIsAdoModalOpen(false)}
+                className="btn btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={actionLoading}
+                className="btn btn-primary"
+              >
+                Create Work Item
+              </button>
+            </div>
+          </form>
         </div>
-      )}
+      </ModalDialog>
     </div>
   );
 };

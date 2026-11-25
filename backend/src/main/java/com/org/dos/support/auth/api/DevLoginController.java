@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
@@ -28,6 +29,7 @@ import java.util.Arrays;
  */
 @RestController
 @RequestMapping("/api/v1/auth")
+@Profile("dev")
 @ConditionalOnProperty(name = "dos.auth.dev-login-enabled", havingValue = "true", matchIfMissing = false)
 @Tag(name = "Development Authentication", description = "Development-only role switcher for quick testing (FR-42)")
 public class DevLoginController {
@@ -67,6 +69,15 @@ public class DevLoginController {
                 .maxAge(refreshTokenValidityMs / 1000)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+
+        ResponseCookie xsrfCookie = ResponseCookie.from("XSRF-TOKEN", java.util.UUID.randomUUID().toString())
+                .httpOnly(false)
+                .secure(isSecure(httpRequest))
+                .sameSite(cookieSameSite)
+                .path("/")
+                .maxAge(refreshTokenValidityMs / 1000)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, xsrfCookie.toString());
 
         return ResponseEntity.ok(result.tokenResponse());
     }

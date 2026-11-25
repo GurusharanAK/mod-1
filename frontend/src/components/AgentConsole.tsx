@@ -3,6 +3,7 @@ import type { TicketSummary, TicketDetail, TriageDetails, Department, TicketPrio
 import { api } from '../services/api';
 import { TicketHistoryView } from './TicketHistoryView';
 import { TicketAttachmentsView } from './TicketAttachmentsView';
+import { ModalDialog } from './ModalDialog';
 import { 
   Sparkles, 
   CheckCircle2, 
@@ -29,8 +30,15 @@ export const AgentConsole: React.FC = () => {
   const [isOverrideModalOpen, setIsOverrideModalOpen] = useState(false);
   const [overrideDeptId, setOverrideDeptId] = useState<number | ''>('');
   const [overridePriority, setOverridePriority] = useState<TicketPriority>('P3');
-  const [overrideCategory, setOverrideCategory] = useState('SERVICE_REQUEST');
+  const [overrideCategory, setOverrideCategory] = useState('REQUEST');
+  const [overrideAffectedService, setOverrideAffectedService] = useState('');
+  const [overrideSubmissionType, setOverrideSubmissionType] = useState<'BUG' | 'REQUEST' | 'INCIDENT' | 'OTHER' | ''>('');
   const [overrideReason, setOverrideReason] = useState('');
+
+  // Search / Filter state (FR-35)
+  const [filterPriority, setFilterPriority] = useState('');
+  const [filterSlaState, setFilterSlaState] = useState('');
+  const [filterKeyword, setFilterKeyword] = useState('');
 
   // Reassignment Modal state
   const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
@@ -55,7 +63,17 @@ export const AgentConsole: React.FC = () => {
       
       if (details) {
         setOverridePriority(details.recommendedPriority || 'P3');
-        setOverrideCategory(details.category || 'SERVICE_REQUEST');
+        setOverrideCategory(details.recommendedCategory || details.category || 'REQUEST');
+        setOverrideAffectedService(details.recommendedAffectedService || details.affectedService || '');
+        setOverrideSubmissionType(details.recommendedType || ticket.submissionType);
+        if (details.recommendedDepartmentId) {
+          setOverrideDeptId(details.recommendedDepartmentId);
+        }
+      } else {
+        setOverridePriority(ticket.priority || 'P3');
+        setOverrideCategory(ticket.category || 'REQUEST');
+        setOverrideAffectedService(ticket.affectedService || '');
+        setOverrideSubmissionType(ticket.submissionType);
       }
     } catch (err: any) {
       console.error('Failed to load triage details', err);
@@ -65,13 +83,18 @@ export const AgentConsole: React.FC = () => {
   const loadData = useCallback(async (mode: 'MANUAL' | 'ALL' = queueMode) => {
     setLoading(true);
     try {
-      const queuePromise = mode === 'MANUAL' 
-        ? api.getManualTriageQueue(0, 50) 
-        : api.getTickets({ size: 50 });
+      const queuePromise = mode === 'MANUAL'
+        ? api.getManualTriageQueue(0, 50)
+        : api.getTickets({
+            priority: filterPriority || undefined,
+            slaState: filterSlaState || undefined,
+            keyword: filterKeyword.trim() || undefined,
+            size: 50,
+          });
 
       const [queueRes, deptRes] = await Promise.all([
         queuePromise,
-        api.getDepartments().catch(() => [] as Department[])
+        api.getTriageDepartments().catch(() => api.getDepartments().catch(() => [] as Department[])),
       ]);
       const list = queueRes.content || [];
       setQueue(list);
@@ -84,17 +107,22 @@ export const AgentConsole: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [queueMode, selectedTicket, selectTicket]);
+  }, [queueMode, filterPriority, filterSlaState, filterKeyword, selectedTicket, selectTicket]);
 
   useEffect(() => {
     let active = true;
     const queuePromise = queueMode === 'MANUAL'
       ? api.getManualTriageQueue(0, 50)
-      : api.getTickets({ size: 50 });
+      : api.getTickets({
+          priority: filterPriority || undefined,
+          slaState: filterSlaState || undefined,
+          keyword: filterKeyword.trim() || undefined,
+          size: 50,
+        });
 
     Promise.all([
       queuePromise,
-      api.getDepartments().catch(() => [] as Department[])
+      api.getTriageDepartments().catch(() => api.getDepartments().catch(() => [] as Department[])),
     ]).then(([queueRes, deptRes]) => {
       if (!active) return;
       const list = queueRes.content || [];
@@ -119,7 +147,7 @@ export const AgentConsole: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [queueMode, selectTicket]);
+  }, [queueMode, filterPriority, filterSlaState, filterKeyword, selectTicket]);
 
   const handleConfirmTriage = async () => {
     if (!selectedTicket) return;
@@ -150,7 +178,9 @@ export const AgentConsole: React.FC = () => {
         Number(overrideDeptId),
         overridePriority,
         overrideCategory,
-        overrideReason
+        overrideReason,
+        overrideAffectedService.trim() || undefined,
+        overrideSubmissionType || undefined
       );
       setNotification({ type: 'success', message: `Ticket ${selectedTicket.ticketNumber} overridden & routed!` });
       setIsOverrideModalOpen(false);
@@ -215,16 +245,25 @@ export const AgentConsole: React.FC = () => {
     <div style={{ maxWidth: 1400, margin: 'var(--space-2000) auto', padding: '0 var(--space-1500)' }}>
       {/* Notifications */}
       {notification && (
-        <div className={`notice notice-${notification.type === 'success' ? 'success' : 'error'}`} role="status">
+        <div
+          className={`notice notice-${notification.type === 'success' ? 'success' : 'error'}`}
+          role={notification.type === 'error' ? 'alert' : 'status'}
+        >
           <span>{notification.message}</span>
-          <button onClick={() => setNotification(null)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>
-            <X size={18} />
+          <button
+            type="button"
+            onClick={() => setNotification(null)}
+            aria-label="Dismiss notification"
+            className="icon-btn-hit"
+            style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}
+          >
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
       )}
 
       {/* Header bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-1500)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-1000)', marginBottom: 'var(--space-1500)' }}>
         <div>
           <h1 style={{ fontSize: 'var(--fs-1750)', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-750)' }}>
             <Sparkles color="var(--primary)" size={26} />
@@ -270,6 +309,44 @@ export const AgentConsole: React.FC = () => {
             </div>
             <span className="badge badge-info">{queue.length}</span>
           </div>
+
+          {queueMode === 'ALL' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)', marginBottom: 'var(--space-1000)' }}>
+              <input
+                type="text"
+                className="input"
+                aria-label="Filter pipeline tickets by keyword"
+                placeholder="Search ID, title, or keyword..."
+                value={filterKeyword}
+                onChange={(e) => setFilterKeyword(e.target.value)}
+              />
+              <div className="two-col" style={{ gap: 'var(--space-500)' }}>
+                <select
+                  aria-label="Filter by priority"
+                  className="input"
+                  value={filterPriority}
+                  onChange={(e) => setFilterPriority(e.target.value)}
+                >
+                  <option value="">All Priorities</option>
+                  <option value="P1">P1</option>
+                  <option value="P2">P2</option>
+                  <option value="P3">P3</option>
+                  <option value="P4">P4</option>
+                </select>
+                <select
+                  aria-label="Filter by SLA state"
+                  className="input"
+                  value={filterSlaState}
+                  onChange={(e) => setFilterSlaState(e.target.value)}
+                >
+                  <option value="">All SLA States</option>
+                  <option value="ON_TRACK">On Track</option>
+                  <option value="AT_RISK">At Risk</option>
+                  <option value="BREACHED">Breached</option>
+                </select>
+              </div>
+            </div>
+          )}
 
           {loading && queue.length === 0 ? (
             <div style={{ textAlign: 'center', padding: 'var(--space-3000) var(--space-1000)', color: 'var(--text-muted)' }}>
@@ -353,7 +430,7 @@ export const AgentConsole: React.FC = () => {
                   </button>
                   <button
                     onClick={handleConfirmTriage}
-                    disabled={actionLoading}
+                    disabled={actionLoading || !triageDetails || !['MANUAL_TRIAGE', 'CLASSIFIED'].includes(selectedTicket.status)}
                     className="btn btn-primary"
                     style={{ fontSize: 'var(--fs-812)', display: 'flex', alignItems: 'center', gap: 'var(--space-350)' }}
                   >
@@ -537,13 +614,14 @@ export const AgentConsole: React.FC = () => {
       </div>
 
       {/* Human Override Modal */}
-      {isOverrideModalOpen && selectedTicket && (
-        <div className="modal-overlay">
-          <div className="card" style={{ width: '100%', maxWidth: 520, padding: 'var(--space-1750)', position: 'relative' }}>
-            <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-500) 0', display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
-              <AlertTriangle size={20} color="var(--warning-strong)" />
-              Human Override for {selectedTicket.ticketNumber}
-            </h2>
+      <ModalDialog
+        isOpen={Boolean(isOverrideModalOpen && selectedTicket)}
+        onClose={() => setIsOverrideModalOpen(false)}
+        title={selectedTicket ? `Human Override for ${selectedTicket.ticketNumber}` : 'Human Override'}
+        maxWidth="520px"
+      >
+        {selectedTicket && (
+          <div>
             <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', marginBottom: 'var(--space-1250)' }}>
               Override AI decisions with audit logging. A detailed justification is required.
             </p>
@@ -593,6 +671,33 @@ export const AgentConsole: React.FC = () => {
                 </div>
               </div>
 
+              <div className="two-col" style={{ gap: 'var(--space-1000)' }}>
+                <div>
+                  <label htmlFor="agentconsole-field-3b" className="form-label">Affected Service</label>
+                  <input id="agentconsole-field-3b"
+                    type="text"
+                    className="input"
+                    value={overrideAffectedService}
+                    onChange={(e) => setOverrideAffectedService(e.target.value)}
+                    placeholder="e.g. Kubernetes Cluster"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="agentconsole-field-3c" className="form-label">Submission Type</label>
+                  <select id="agentconsole-field-3c"
+                    className="input"
+                    value={overrideSubmissionType}
+                    onChange={(e) => setOverrideSubmissionType(e.target.value as 'BUG' | 'REQUEST' | 'INCIDENT' | 'OTHER' | '')}
+                  >
+                    <option value="">Keep Current</option>
+                    <option value="BUG">BUG</option>
+                    <option value="INCIDENT">INCIDENT</option>
+                    <option value="REQUEST">REQUEST</option>
+                    <option value="OTHER">OTHER</option>
+                  </select>
+                </div>
+              </div>
+
               <div>
                 <label htmlFor="agentconsole-field-4" className="form-label">Mandatory Override Justification *</label>
                 <textarea id="agentconsole-field-4"
@@ -605,7 +710,7 @@ export const AgentConsole: React.FC = () => {
                 />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   onClick={() => setIsOverrideModalOpen(false)}
@@ -623,17 +728,18 @@ export const AgentConsole: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </ModalDialog>
 
       {/* Ticket Reassignment Modal */}
-      {isReassignModalOpen && selectedTicket && (
-        <div className="modal-overlay">
-          <div className="card" style={{ width: '100%', maxWidth: 520, padding: 'var(--space-1750)' }}>
-            <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-500) 0', display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
-              <ArrowRightLeft size={20} color="var(--primary)" />
-              Reassign Ticket {selectedTicket.ticketNumber}
-            </h2>
+      <ModalDialog
+        isOpen={Boolean(isReassignModalOpen && selectedTicket)}
+        onClose={() => setIsReassignModalOpen(false)}
+        title={selectedTicket ? `Reassign Ticket ${selectedTicket.ticketNumber}` : 'Reassign Ticket'}
+        maxWidth="520px"
+      >
+        {selectedTicket && (
+          <div>
             <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', marginBottom: 'var(--space-1250)' }}>
               Transfer ownership to a new department, team, or specific resolver.
             </p>
@@ -690,7 +796,7 @@ export const AgentConsole: React.FC = () => {
                 />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', marginTop: 'var(--space-500)', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   onClick={() => setIsReassignModalOpen(false)}
@@ -708,8 +814,8 @@ export const AgentConsole: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </ModalDialog>
     </div>
   );
 };

@@ -87,11 +87,12 @@ export const Login: React.FC = () => {
                   disabled={isSubmitting}
                   autoComplete="username"
                   aria-invalid={validationErrors.username ? true : undefined}
+                  aria-describedby={validationErrors.username ? 'username-error' : undefined}
                   className={`input field-input${validationErrors.username ? ' input-invalid' : ''}`}
                 />
               </div>
               {validationErrors.username && (
-                <span className="field-error">{validationErrors.username}</span>
+                <span id="username-error" className="field-error">{validationErrors.username}</span>
               )}
             </div>
 
@@ -114,6 +115,7 @@ export const Login: React.FC = () => {
                   disabled={isSubmitting}
                   autoComplete="current-password"
                   aria-invalid={validationErrors.password ? true : undefined}
+                  aria-describedby={validationErrors.password ? 'password-error' : undefined}
                   className={`input field-input${validationErrors.password ? ' input-invalid' : ''}`}
                 />
                 <button
@@ -126,7 +128,7 @@ export const Login: React.FC = () => {
                 </button>
               </div>
               {validationErrors.password && (
-                <span className="field-error">{validationErrors.password}</span>
+                <span id="password-error" className="field-error">{validationErrors.password}</span>
               )}
             </div>
 

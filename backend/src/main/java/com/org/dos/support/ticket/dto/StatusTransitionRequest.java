@@ -22,5 +22,17 @@ public record StatusTransitionRequest(
         String rootCauseCategory,
 
         // Optional reference when transitioning to DUPLICATE (FR-34)
-        String duplicateOfTicketNumber
-) {}
+        String duplicateOfTicketNumber,
+
+        // Optional optimistic locking version guard (NFR-14)
+        Integer expectedVersion
+) {
+    public StatusTransitionRequest(
+            TicketStatus targetStatus,
+            String reason,
+            String resolutionSummary,
+            String rootCauseCategory,
+            String duplicateOfTicketNumber) {
+        this(targetStatus, reason, resolutionSummary, rootCauseCategory, duplicateOfTicketNumber, null);
+    }
+}

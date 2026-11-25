@@ -1,12 +1,19 @@
 import axios, { type AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
+import { sanitizeDownloadFileName } from '../utils/fileUtils';
 import type {
   AuditLog,
   AuditVerificationResult,
+  BusinessCalendar,
   CalendarHoliday,
+  DeadLetterJob,
   Department,
   FailedIntegration,
+  NotificationRule,
+  RoutingRule,
   SlaPolicy,
+  SlaPolicyTarget,
   SystemConfig,
+  TicketComment,
   TicketDetail,
   TicketPriority,
   TicketStatus,
@@ -18,6 +25,37 @@ import type {
 } from '../types';
 
 export const API_BASE = '/api/v1';
+
+export class ApiError extends Error {
+  status?: number;
+  errorCode?: string;
+  fieldErrors: Record<string, string>;
+
+  constructor(
+    message: string,
+    status?: number,
+    errorCode?: string,
+    fieldErrors: Record<string, string> = {}
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.errorCode = errorCode;
+    this.fieldErrors = fieldErrors;
+  }
+}
+
+function readCookie(name: string): string | null {
+  if (typeof document === 'undefined' || !document.cookie) return null;
+  const cookies = document.cookie.split(';');
+  for (const raw of cookies) {
+    const [k, ...rest] = raw.trim().split('=');
+    if (k === name) {
+      return decodeURIComponent(rest.join('='));
+    }
+  }
+  return null;
+}
 
 export interface TokenResponse {
   accessToken: string;
@@ -94,10 +132,20 @@ export class ApiService {
   }
 
   private setupInterceptors() {
-    // 1. Request Interceptor: inject Bearer access token from in-memory state
+    // 1. Request Interceptor: inject Bearer access token + CSRF/XHR headers
     this.client.interceptors.request.use((config: InternalAxiosRequestConfig) => {
       if (this.token && !config.headers.Authorization) {
         config.headers.Authorization = `Bearer ${this.token}`;
+      }
+      if (!config.headers['X-Requested-With']) {
+        config.headers['X-Requested-With'] = 'XMLHttpRequest';
+      }
+      const method = (config.method || 'get').toLowerCase();
+      if (['post', 'put', 'patch', 'delete'].includes(method)) {
+        const xsrf = readCookie('XSRF-TOKEN');
+        if (xsrf && !config.headers['X-XSRF-TOKEN']) {
+          config.headers['X-XSRF-TOKEN'] = xsrf;
+        }
       }
       return config;
     });
@@ -109,11 +157,12 @@ export class ApiService {
         const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
         if (!originalRequest) {
-          return Promise.reject(error);
+          return Promise.reject(this.formatError(error));
         }
 
         const isAuthEndpoint =
           originalRequest.url?.includes('/auth/login') ||
+          originalRequest.url?.includes('/auth/dev-login') ||
           originalRequest.url?.includes('/auth/refresh') ||
           originalRequest.url?.includes('/auth/logout');
 
@@ -136,6 +185,7 @@ export class ApiService {
             this.failedQueue.push({ resolve, reject });
           })
             .then((newToken) => {
+              originalRequest._retry = true;
               originalRequest.headers.Authorization = `Bearer ${newToken}`;
               return this.client.request(originalRequest);
             })
@@ -167,16 +217,25 @@ export class ApiService {
     );
   }
 
-  private formatError(error: any): Error {
-    if (error?.response?.data) {
-      const data = error.response.data as { message?: string; errorCode?: string };
-      const msg = data.message || data.errorCode || error.message;
-      return new Error(msg);
-    }
-    if (error instanceof Error) {
+  private formatError(error: any): ApiError {
+    if (error instanceof ApiError) {
       return error;
     }
-    return new Error(String(error));
+    if (error?.response?.data) {
+      const data = error.response.data as {
+        message?: string;
+        errorCode?: string;
+        fieldErrors?: Record<string, string>;
+        errors?: Record<string, string>;
+      };
+      const fieldErrors = data.fieldErrors || data.errors || {};
+      const msg = data.message || data.errorCode || error.message || 'Request failed';
+      return new ApiError(msg, error.response.status, data.errorCode, fieldErrors);
+    }
+    if (error instanceof Error) {
+      return new ApiError(error.message);
+    }
+    return new ApiError(String(error));
   }
 
   // --- Auth APIs ---
@@ -206,6 +265,11 @@ export class ApiService {
     } finally {
       this.setToken(null);
     }
+  }
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await this.client.post('/auth/change-password', { currentPassword, newPassword });
+    this.setToken(null);
   }
 
   async devLogin(role: 'REQUESTER' | 'AGENT' | 'RESOLVER' | 'ADMIN'): Promise<{ accessToken: string; user: User }> {
@@ -254,32 +318,96 @@ export class ApiService {
     return res.data;
   }
 
+  private normalizeComment(raw: any): TicketComment {
+    return {
+      ...raw,
+      authorRole: raw?.authorRole ?? raw?.authorUsername ?? 'USER',
+    };
+  }
+
+  private normalizeTicket<T extends TicketSummary>(raw: any): T {
+    if (!raw) return raw;
+    const req = raw.requester;
+    return {
+      ...raw,
+      requesterName: raw.requesterName ?? req?.name ?? 'Requester',
+      requesterDepartment: raw.requesterDepartment ?? req?.department ?? '',
+      requesterEmpId: raw.requesterEmpId ?? req?.empId ?? '',
+      requesterEmail: raw.requesterEmail ?? req?.email ?? '',
+      requesterLocation: raw.requesterLocation ?? req?.location ?? '',
+      requesterManager: raw.requesterManager ?? req?.manager,
+      requesterContactPhone: raw.requesterContactPhone ?? req?.contactPhone,
+      comments: Array.isArray(raw.comments)
+        ? raw.comments.map((c: any) => this.normalizeComment(c))
+        : raw.comments,
+      integrationLinks: raw.integrationLinks ?? [],
+    } as T;
+  }
+
   async getTickets(params?: {
     status?: string;
-    departmentId?: string;
+    departmentId?: string | number;
     priority?: string;
+    slaState?: string;
+    submissionType?: string;
+    assignedTeam?: string;
+    createdFrom?: string;
+    createdTo?: string;
+    fromDate?: string;
+    toDate?: string;
     keyword?: string;
     page?: number;
     size?: number;
   }): Promise<{ content: TicketSummary[]; totalElements: number; totalPages: number }> {
+    const { fromDate, toDate, createdFrom, createdTo, ...rest } = params || {};
+    const queryParams = {
+      ...rest,
+      createdFrom: createdFrom ?? fromDate,
+      createdTo: createdTo ?? toDate,
+    };
     const res = await this.client.get<{ content: TicketSummary[]; totalElements: number; totalPages: number }>(
       '/tickets',
-      { params }
+      { params: queryParams }
     );
-    return res.data;
+    return {
+      ...res.data,
+      content: (res.data.content || []).map((t) => this.normalizeTicket<TicketSummary>(t)),
+    };
   }
 
-  async getMyTickets(page = 0, size = 50): Promise<{ content: TicketSummary[]; totalElements: number; totalPages: number }> {
+  async getMyTickets(
+    pageOrParams:
+      | number
+      | {
+          status?: string;
+          priority?: string;
+          slaState?: string;
+          submissionType?: string;
+          createdFrom?: string;
+          createdTo?: string;
+          keyword?: string;
+          page?: number;
+          size?: number;
+        } = 0,
+    sizeArg = 50
+  ): Promise<{ content: TicketSummary[]; totalElements: number; totalPages: number }> {
+    const params =
+      typeof pageOrParams === 'number'
+        ? { page: pageOrParams, size: sizeArg }
+        : { page: 0, size: 50, ...pageOrParams };
     const res = await this.client.get<{ content: TicketSummary[]; totalElements: number; totalPages: number }>(
       '/tickets/my',
-      { params: { page, size } }
+      { params }
     );
-    return res.data;
+    return {
+      ...res.data,
+      content: (res.data.content || []).map((t) => this.normalizeTicket<TicketSummary>(t)),
+    };
   }
 
   async getTicketDetail(id: number): Promise<TicketDetail> {
     const res = await this.client.get<TicketDetail>(`/tickets/${id}`);
-    return res.data;
+    return this.normalizeTicket<TicketDetail>(res.data);
   }
 
   async transitionTicket(
@@ -287,14 +415,25 @@ export class ApiService {
     targetStatus: TicketStatus,
     reason?: string,
     resolutionSummary?: string,
-    rootCauseCategory?: string
+    rootCauseCategory?: string,
+    duplicateOfTicketNumber?: string,
+    expectedVersion?: number
   ): Promise<TicketDetail> {
     const res = await this.client.post<TicketDetail>(`/tickets/${id}/transitions`, {
       targetStatus,
       reason: reason || `Transitioned to ${targetStatus}`,
       resolutionSummary,
       rootCauseCategory,
+      duplicateOfTicketNumber,
+      expectedVersion,
     });
+    return this.normalizeTicket<TicketDetail>(res.data);
+  }
+
+  async addAttachments(ticketId: number, files: File[]): Promise<any[]> {
+    const formData = new FormData();
+    files.forEach((f) => formData.append('files', f));
+    const res = await this.client.post<any[]>(`/tickets/${ticketId}/attachments`, formData);
     return res.data;
   }
 
@@ -303,8 +442,69 @@ export class ApiService {
     return res.data;
   }
 
-  async addComment(ticketId: number, commentText: string, isInternal: boolean): Promise<void> {
-    await this.client.post(`/tickets/${ticketId}/comments`, { commentText, isInternal });
+  async getComments(ticketId: number): Promise<TicketComment[]> {
+    const res = await this.client.get<TicketComment[]>(`/tickets/${ticketId}/comments`);
+    return (res.data || []).map((c) => this.normalizeComment(c));
+  }
+
+  async addComment(ticketId: number, commentText: string, isInternal: boolean): Promise<TicketComment> {
+    const res = await this.client.post<TicketComment>(`/tickets/${ticketId}/comments`, {
+      commentText,
+      isInternal,
+    });
+    return this.normalizeComment(res.data);
+  }
+
+  // --- Attachments & Downloads (F-5A1-02) ---
+
+  async downloadAttachment(attachmentId: number, fileName: string): Promise<void> {
+    const res = await this.client.get(`/attachments/${attachmentId}/download`, {
+      responseType: 'blob',
+    });
+
+    const rawContentType = res.headers?.['content-type'];
+    const contentType = typeof rawContentType === 'string' ? rawContentType : 'application/octet-stream';
+    const blob = new Blob([res.data], { type: contentType });
+    const url = window.URL.createObjectURL(blob);
+
+    try {
+      const safeName = sanitizeDownloadFileName(fileName);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      window.URL.revokeObjectURL(url);
+    }
+  }
+
+  async downloadAttachmentByUrl(downloadUrl: string, fileName: string): Promise<void> {
+    const requestPath = downloadUrl.startsWith(API_BASE)
+      ? downloadUrl.substring(API_BASE.length)
+      : downloadUrl;
+
+    const res = await this.client.get(requestPath, {
+      responseType: 'blob',
+    });
+
+    const rawContentType = res.headers?.['content-type'];
+    const contentType = typeof rawContentType === 'string' ? rawContentType : 'application/octet-stream';
+    const blob = new Blob([res.data], { type: contentType });
+    const url = window.URL.createObjectURL(blob);
+
+    try {
+      const safeName = sanitizeDownloadFileName(fileName);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      window.URL.revokeObjectURL(url);
+    }
   }
 
   // --- Triage & Manual Review ---
@@ -314,6 +514,14 @@ export class ApiService {
       '/triage/manual-queue',
       { params: { page, size } }
     );
+    return {
+      ...res.data,
+      content: (res.data.content || []).map((t) => this.normalizeTicket<TicketSummary>(t)),
+    };
+  }
+
+  async getTriageDepartments(): Promise<Department[]> {
+    const res = await this.client.get<Department[]>('/triage/departments');
     return res.data;
   }
 
@@ -327,12 +535,16 @@ export class ApiService {
     departmentId: number,
     priority: TicketPriority,
     category: string,
-    overrideReason: string
+    overrideReason: string,
+    affectedService?: string,
+    submissionType?: TicketType
   ): Promise<void> {
     await this.client.post(`/triage/${ticketId}/override`, {
       departmentId,
       priority,
       category,
+      affectedService,
+      submissionType,
       overrideReason,
     });
   }
@@ -342,6 +554,23 @@ export class ApiService {
   }
 
   // --- Assignments & Escalations ---
+
+  async acceptTicket(
+    ticketId: number,
+    expectedVersion?: number,
+    reason?: string
+  ): Promise<TicketDetail> {
+    const headers: Record<string, string> = {};
+    if (expectedVersion !== undefined && expectedVersion !== null) {
+      headers['If-Match'] = `"${expectedVersion}"`;
+    }
+    const res = await this.client.post<TicketDetail>(
+      `/tickets/${ticketId}/accept`,
+      { expectedVersion, reason },
+      { headers }
+    );
+    return this.normalizeTicket<TicketDetail>(res.data);
+  }
 
   async reassignTicket(
     ticketId: number,
@@ -374,9 +603,27 @@ export class ApiService {
     return res.data;
   }
 
+  async linkJiraIssue(ticketId: number, externalKey: string, externalUrl?: string): Promise<any> {
+    const res = await this.client.post(`/integrations/jira/${ticketId}/link`, { externalKey, externalUrl });
+    return res.data;
+  }
+
+  async syncJiraStatus(ticketId: number): Promise<void> {
+    await this.client.post(`/integrations/jira/${ticketId}/sync`);
+  }
+
   async createAdoWorkItem(ticketId: number, project: string, workItemType: string, title: string): Promise<any> {
     const res = await this.client.post(`/integrations/ado/${ticketId}/create`, { project, workItemType, title });
     return res.data;
+  }
+
+  async linkAdoWorkItem(ticketId: number, externalKey: string, externalUrl?: string): Promise<any> {
+    const res = await this.client.post(`/integrations/ado/${ticketId}/link`, { externalKey, externalUrl });
+    return res.data;
+  }
+
+  async syncAdoStatus(ticketId: number): Promise<void> {
+    await this.client.post(`/integrations/ado/${ticketId}/sync`);
   }
 
   async getFailedIntegrations(page = 0, size = 20, systemType?: string): Promise<{ content: FailedIntegration[]; totalElements: number }> {
@@ -417,8 +664,77 @@ export class ApiService {
     return res.data;
   }
 
+  async updateDepartment(id: number, payload: { name?: string; description?: string; isActive?: boolean }): Promise<Department> {
+    const res = await this.client.put<Department>(`/admin/departments/${id}`, payload);
+    return res.data;
+  }
+
+  async getRoutingRules(): Promise<RoutingRule[]> {
+    const res = await this.client.get<RoutingRule[]>('/admin/routing-rules');
+    return res.data;
+  }
+
+  async createRoutingRule(payload: {
+    ruleName: string;
+    categoryPattern: string;
+    keywordPattern?: string;
+    targetDepartmentId: number;
+    priorityOrder?: number;
+    active?: boolean;
+  }): Promise<RoutingRule> {
+    const res = await this.client.post<RoutingRule>('/admin/routing-rules', payload);
+    return res.data;
+  }
+
+  async updateRoutingRule(
+    id: number,
+    payload: {
+      ruleName: string;
+      categoryPattern: string;
+      keywordPattern?: string;
+      targetDepartmentId: number;
+      priorityOrder?: number;
+      active?: boolean;
+    }
+  ): Promise<RoutingRule> {
+    const res = await this.client.put<RoutingRule>(`/admin/routing-rules/${id}`, payload);
+    return res.data;
+  }
+
+  async deleteRoutingRule(id: number): Promise<void> {
+    await this.client.delete(`/admin/routing-rules/${id}`);
+  }
+
   async getSlaPolicies(): Promise<SlaPolicy[]> {
     const res = await this.client.get<SlaPolicy[]>('/admin/sla-policies');
+    return res.data;
+  }
+
+  async createSlaPolicy(payload: {
+    policyName: string;
+    description?: string;
+    calendarId?: number;
+    isDefault?: boolean;
+    isActive?: boolean;
+    departmentId?: number;
+    submissionType?: TicketType;
+    priorityOrder?: number;
+  }): Promise<SlaPolicy> {
+    const res = await this.client.post<SlaPolicy>('/admin/sla-policies', payload);
+    return res.data;
+  }
+
+  async upsertSlaPolicyTargets(
+    policyId: number,
+    targets: {
+      priority: TicketPriority;
+      responseTargetMinutes: number;
+      resolutionTargetMinutes: number;
+      warningThresholdPcts?: string;
+      is24x7?: boolean;
+    }[]
+  ): Promise<SlaPolicyTarget[]> {
+    const res = await this.client.put<SlaPolicyTarget[]>(`/admin/sla-policies/${policyId}/targets`, targets);
     return res.data;
   }
 
@@ -451,6 +767,59 @@ export class ApiService {
       holidayDate,
       holidayName,
     });
+    return res.data;
+  }
+
+  async deleteHoliday(id: number): Promise<void> {
+    await this.client.delete(`/admin/calendars/holidays/${id}`);
+  }
+
+  async getCalendars(): Promise<BusinessCalendar[]> {
+    const res = await this.client.get<BusinessCalendar[]>('/admin/calendars');
+    return res.data;
+  }
+
+  async createCalendar(payload: {
+    calendarName: string;
+    timezone?: string;
+    workStartTime: string;
+    workEndTime: string;
+    workDays?: string;
+    isDefault?: boolean;
+  }): Promise<BusinessCalendar> {
+    const res = await this.client.post<BusinessCalendar>('/admin/calendars', payload);
+    return res.data;
+  }
+
+  async getNotificationRules(): Promise<NotificationRule[]> {
+    const res = await this.client.get<NotificationRule[]>('/admin/notification-rules');
+    return res.data;
+  }
+
+  async createNotificationRule(payload: {
+    ruleName: string;
+    eventType: string;
+    channel: string;
+    recipientSpec: string;
+    active?: boolean;
+  }): Promise<NotificationRule> {
+    const res = await this.client.post<NotificationRule>('/admin/notification-rules', payload);
+    return res.data;
+  }
+
+  async deleteNotificationRule(id: number): Promise<void> {
+    await this.client.delete(`/admin/notification-rules/${id}`);
+  }
+
+  async getDeadLetterJobs(page = 0, size = 20): Promise<{ content: DeadLetterJob[]; totalElements: number }> {
+    const res = await this.client.get<{ content: DeadLetterJob[]; totalElements: number }>('/admin/queue/dead-letter', {
+      params: { page, size },
+    });
+    return res.data;
+  }
+
+  async replayDeadLetterJob(jobId: string): Promise<DeadLetterJob> {
+    const res = await this.client.post<DeadLetterJob>(`/admin/queue/dead-letter/${encodeURIComponent(jobId)}/replay`);
     return res.data;
   }
 

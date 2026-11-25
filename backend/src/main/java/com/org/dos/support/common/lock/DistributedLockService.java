@@ -10,9 +10,9 @@ import org.springframework.stereotype.Service;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Service managing distributed locks using Redisson.
- * Ensures tasks such as the 1-minute SLA evaluation sweep execute strictly once across multiple instances.
- * Traceability: NFR-15
+ * Service managing distributed locks using Redisson with fail-safe Redis error handling,
+ * watchdog support when {@code leaseTimeSeconds <= 0}, and {@code waitTimeSeconds == 0} non-blocking locks.
+ * Traceability: NFR-15, §3.5
  */
 @Service
 public class DistributedLockService {
@@ -37,30 +37,42 @@ public class DistributedLockService {
             return true;
         }
 
-        RLock lock = redissonClient.getLock(lockKey);
+        RLock lock;
         boolean acquired = false;
+        long waitSeconds = Math.max(0L, waitTimeSeconds);
         try {
-            acquired = lock.tryLock(waitTimeSeconds, leaseTimeSeconds, TimeUnit.SECONDS);
-            if (acquired) {
-                log.debug("Acquired distributed lock [{}]", lockKey);
-                task.run();
-                return true;
-            } else {
-                log.debug("Could not acquire distributed lock [{}], skipping task execution on this instance", lockKey);
-                return false;
-            }
+            lock = redissonClient.getLock(lockKey);
+            acquired = (leaseTimeSeconds <= 0)
+                    ? lock.tryLock(waitSeconds, TimeUnit.SECONDS)
+                    : lock.tryLock(waitSeconds, leaseTimeSeconds, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.warn("Interrupted while waiting for distributed lock [{}]: {}", lockKey, e.getMessage());
             return false;
+        } catch (RuntimeException e) {
+            log.warn("Redis distributed lock unavailable for [{}]; degrading gracefully to local execution: {}",
+                    lockKey, e.getMessage());
+            task.run();
+            return true;
+        }
+
+        if (!acquired) {
+            log.debug("Could not acquire distributed lock [{}], skipping task execution on this instance", lockKey);
+            return false;
+        }
+
+        try {
+            log.debug("Acquired distributed lock [{}]", lockKey);
+            task.run();
+            return true;
         } finally {
-            if (acquired && lock.isHeldByCurrentThread()) {
-                try {
+            try {
+                if (lock.isHeldByCurrentThread()) {
                     lock.unlock();
                     log.debug("Released distributed lock [{}]", lockKey);
-                } catch (Exception e) {
-                    log.warn("Error releasing lock [{}]: {}", lockKey, e.getMessage());
                 }
+            } catch (RuntimeException e) {
+                log.warn("Error releasing lock [{}]: {}", lockKey, e.getMessage());
             }
         }
     }

@@ -1,6 +1,8 @@
 package com.org.dos.support.auth.model;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Set;
@@ -53,10 +55,14 @@ public class User {
     @Column(name = "lockout_until")
     private Instant lockoutUntil;
 
+    @Column(name = "token_revoked_before")
+    private Instant tokenRevokedBefore;
+
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "user_roles", joinColumns = @JoinColumn(name = "user_id"))
-    @Column(name = "role_name", nullable = false)
+    @Column(name = "role_name", nullable = false, length = 50)
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     private Set<Role> roles = new HashSet<>();
 
     @Column(name = "created_at", nullable = false, updatable = false)
@@ -133,6 +139,9 @@ public class User {
 
     public Instant getLockoutUntil() { return lockoutUntil; }
     public void setLockoutUntil(Instant lockoutUntil) { this.lockoutUntil = lockoutUntil; }
+
+    public Instant getTokenRevokedBefore() { return tokenRevokedBefore; }
+    public void setTokenRevokedBefore(Instant tokenRevokedBefore) { this.tokenRevokedBefore = tokenRevokedBefore; }
 
     public Set<Role> getRoles() { return roles; }
     public void setRoles(Set<Role> roles) { this.roles = roles; }

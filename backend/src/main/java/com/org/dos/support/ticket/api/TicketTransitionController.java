@@ -59,10 +59,45 @@ public class TicketTransitionController {
     )
     public ResponseEntity<TicketResponse> transitionTicket(
             @PathVariable Long id,
+            @RequestHeader(value = org.springframework.http.HttpHeaders.IF_MATCH, required = false) String ifMatch,
             @Valid @RequestBody StatusTransitionRequest request) {
         User actor = getCurrentUser();
-        TicketResponse result = stateMachineService.transitionTicket(id, request, actor);
-        return ResponseEntity.ok(result);
+        Integer headerVersion = parseIfMatch(ifMatch);
+        if (headerVersion != null && request.expectedVersion() != null && !headerVersion.equals(request.expectedVersion())) {
+            throw new BusinessException(ErrorCode.CONCURRENT_MODIFICATION, "If-Match header does not match expectedVersion");
+        }
+        StatusTransitionRequest effectiveRequest = (headerVersion != null && request.expectedVersion() == null)
+                ? new StatusTransitionRequest(
+                        request.targetStatus(),
+                        request.reason(),
+                        request.resolutionSummary(),
+                        request.rootCauseCategory(),
+                        request.duplicateOfTicketNumber(),
+                        headerVersion)
+                : request;
+
+        TicketResponse result = stateMachineService.transitionTicket(id, effectiveRequest, actor);
+        return ResponseEntity.ok()
+                .eTag("\"" + result.version() + "\"")
+                .body(result);
+    }
+
+    private Integer parseIfMatch(String ifMatch) {
+        if (ifMatch == null || ifMatch.isBlank()) {
+            return null;
+        }
+        String cleaned = ifMatch.trim();
+        if (cleaned.startsWith("W/")) {
+            cleaned = cleaned.substring(2).trim();
+        }
+        if (cleaned.startsWith("\"") && cleaned.endsWith("\"") && cleaned.length() >= 2) {
+            cleaned = cleaned.substring(1, cleaned.length() - 1).trim();
+        }
+        try {
+            return Integer.valueOf(cleaned);
+        } catch (NumberFormatException ex) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "Invalid If-Match ETag version: " + ifMatch);
+        }
     }
 
     /**

@@ -156,16 +156,14 @@ class RbacSecurityIntegrationTest {
     }
 
     @Test
-    @DisplayName("FR-42: Dev login endpoint allows instantaneous role switching")
-    void testDevLoginEndpoint() throws Exception {
+    @DisplayName("SEC-02: Dev login endpoint is disabled when dev profile is inactive")
+    void testDevLoginEndpointDisabledOutsideDevProfile() throws Exception {
         DevLoginRequest devRequest = new DevLoginRequest("ADMIN");
 
         mockMvc.perform(post("/api/v1/auth/dev-login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(devRequest)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.user.roles[0]").value("ROLE_ADMINISTRATOR"));
+                .andExpect(status().isNotFound());
     }
 
     @Test

@@ -43,6 +43,21 @@ public class AdminConfigService {
     private final AuditService auditService;
     private final StringRedisTemplate redisTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DynamicConfigService dynamicConfigService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.org.dos.support.admin.repository.RoutingRuleRepository routingRuleRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.org.dos.support.notification.repository.NotificationRuleRepository notificationRuleRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.org.dos.support.sla.repository.SlaPolicyTargetRepository slaPolicyTargetRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.org.dos.support.queue.service.JobQueueService jobQueueService;
+
     public AdminConfigService(
             SystemConfigurationRepository configRepository,
             DepartmentRepository departmentRepository,
@@ -75,6 +90,7 @@ public class AdminConfigService {
                 .orElseGet(() -> new SystemConfiguration(configKey, request.configValue(), "STRING", null, actor.getUsername()));
 
         String oldValue = config.getConfigValue();
+        validateConfigValueByType(config.getValueType(), request.configValue());
         config.setConfigValue(request.configValue());
         config.setUpdatedBy(actor.getUsername());
         config.setUpdatedAt(Instant.now());
@@ -133,6 +149,107 @@ public class AdminConfigService {
         return new DepartmentResponse(dept.getId(), dept.getCode(), dept.getName(), dept.getDescription(), dept.isActive());
     }
 
+    @Transactional
+    public DepartmentResponse updateDepartment(Long id, UpdateDepartmentRequest request, User actor) {
+        Department dept = departmentRepository.findById(id)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Department not found: " + id));
+        if (request.name() != null && !request.name().isBlank()) {
+            dept.setName(request.name().trim());
+        }
+        if (request.description() != null) {
+            dept.setDescription(request.description());
+        }
+        if (request.isActive() != null) {
+            dept.setActive(request.isActive());
+        }
+        dept = departmentRepository.save(dept);
+        evictCache("dos:departments:all");
+        auditService.logEvent(
+                "DEPARTMENT",
+                dept.getCode(),
+                "UPDATE",
+                actor.getUsername(),
+                "USER",
+                "ROLE_ADMINISTRATOR",
+                String.format("{\"id\":%d,\"name\":\"%s\",\"active\":%b}", dept.getId(), dept.getName(), dept.isActive())
+        );
+        return new DepartmentResponse(dept.getId(), dept.getCode(), dept.getName(), dept.getDescription(), dept.isActive());
+    }
+
+    // --- Dynamic Routing Rules (FR-07, FR-38, P1 §3.5) ---
+
+    @Transactional(readOnly = true)
+    public List<RoutingRuleResponse> getAllRoutingRules() {
+        if (routingRuleRepository == null) return List.of();
+        return routingRuleRepository.findAllByOrderByPriorityOrderAsc().stream()
+                .map(this::toRoutingRuleDto)
+                .toList();
+    }
+
+    @Transactional
+    public RoutingRuleResponse createRoutingRule(RoutingRuleRequest request, User actor) {
+        Department dept = departmentRepository.findById(request.targetDepartmentId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND,
+                        "Department not found: " + request.targetDepartmentId()));
+        com.org.dos.support.admin.model.RoutingRule rule = new com.org.dos.support.admin.model.RoutingRule(
+                request.ruleName(),
+                request.categoryPattern(),
+                request.keywordPattern(),
+                dept,
+                request.priorityOrder() != null ? request.priorityOrder() : 0,
+                request.active() != null ? request.active() : true
+        );
+        rule = routingRuleRepository.save(rule);
+        auditService.logEvent("ROUTING_RULE", String.valueOf(rule.getId()), "CREATE",
+                actor.getUsername(), "USER", "ROLE_ADMINISTRATOR",
+                String.format("{\"ruleName\":\"%s\"}", rule.getRuleName()));
+        return toRoutingRuleDto(rule);
+    }
+
+    @Transactional
+    public RoutingRuleResponse updateRoutingRule(Long id, RoutingRuleRequest request, User actor) {
+        com.org.dos.support.admin.model.RoutingRule rule = routingRuleRepository.findById(id)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Routing rule not found: " + id));
+        Department dept = departmentRepository.findById(request.targetDepartmentId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND,
+                        "Department not found: " + request.targetDepartmentId()));
+        rule.setRuleName(request.ruleName());
+        rule.setCategoryPattern(request.categoryPattern());
+        rule.setKeywordPattern(request.keywordPattern());
+        rule.setTargetDepartment(dept);
+        if (request.priorityOrder() != null) rule.setPriorityOrder(request.priorityOrder());
+        if (request.active() != null) rule.setActive(request.active());
+        rule = routingRuleRepository.save(rule);
+        auditService.logEvent("ROUTING_RULE", String.valueOf(id), "UPDATE",
+                actor.getUsername(), "USER", "ROLE_ADMINISTRATOR",
+                String.format("{\"ruleName\":\"%s\",\"active\":%b}", rule.getRuleName(), rule.isActive()));
+        return toRoutingRuleDto(rule);
+    }
+
+    @Transactional
+    public void deleteRoutingRule(Long id, User actor) {
+        if (!routingRuleRepository.existsById(id)) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Routing rule not found: " + id);
+        }
+        routingRuleRepository.deleteById(id);
+        auditService.logEvent("ROUTING_RULE", String.valueOf(id), "DELETE",
+                actor.getUsername(), "USER", "ROLE_ADMINISTRATOR", "{}");
+    }
+
+    private RoutingRuleResponse toRoutingRuleDto(com.org.dos.support.admin.model.RoutingRule rule) {
+        return new RoutingRuleResponse(
+                rule.getId(),
+                rule.getRuleName(),
+                rule.getCategoryPattern(),
+                rule.getKeywordPattern(),
+                rule.getTargetDepartment().getId(),
+                rule.getTargetDepartment().getCode(),
+                rule.getTargetDepartment().getName(),
+                rule.getPriorityOrder(),
+                rule.isActive()
+        );
+    }
+
     // --- SLA Policies (FR-14, FR-38) ---
 
     @Transactional(readOnly = true)
@@ -189,6 +306,158 @@ public class AdminConfigService {
         );
     }
 
+    @Transactional
+    public SlaPolicyResponse createSlaPolicy(CreateSlaPolicyRequest request, User actor) {
+        if (slaPolicyRepository.findByPolicyNameIgnoreCase(request.policyName()).isPresent()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "SLA policy name already exists: " + request.policyName());
+        }
+        BusinessCalendar calendar = request.calendarId() != null
+                ? calendarRepository.findById(request.calendarId())
+                        .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Calendar not found: " + request.calendarId()))
+                : calendarRepository.findByIsDefaultTrue()
+                        .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "No default calendar found"));
+
+        SlaPolicy policy = new SlaPolicy(
+                request.policyName(),
+                request.description(),
+                calendar,
+                Boolean.TRUE.equals(request.isDefault())
+        );
+        policy.setActive(request.isActive() == null || request.isActive());
+        policy.setDepartmentId(request.departmentId());
+        policy.setSubmissionType(request.submissionType());
+        if (request.priorityOrder() != null) {
+            policy.setPriorityOrder(request.priorityOrder());
+        }
+        if (request.targets() != null) {
+            for (SlaPolicyTargetRequest t : request.targets()) {
+                policy.addTarget(new com.org.dos.support.sla.model.SlaPolicyTarget(
+                        policy, t.priority(), t.responseTargetMinutes(), t.resolutionTargetMinutes(),
+                        t.warningThresholdPcts(), Boolean.TRUE.equals(t.is24x7())
+                ));
+            }
+        }
+        policy = slaPolicyRepository.save(policy);
+        evictCache("dos:sla:policies");
+        auditService.logEvent("SLA_POLICY", String.valueOf(policy.getId()), "CREATE",
+                actor.getUsername(), "USER", "ROLE_ADMINISTRATOR",
+                String.format("{\"name\":\"%s\"}", policy.getPolicyName()));
+        return new SlaPolicyResponse(
+                policy.getId(),
+                policy.getPolicyName(),
+                policy.getDescription(),
+                policy.getCalendar().getId(),
+                policy.isDefault(),
+                policy.isActive()
+        );
+    }
+
+    @Transactional
+    public List<SlaPolicyTargetResponse> upsertSlaPolicyTargets(
+            Long policyId, List<SlaPolicyTargetRequest> targets, User actor) {
+        SlaPolicy policy = slaPolicyRepository.findById(policyId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "SLA policy not found: " + policyId));
+        for (SlaPolicyTargetRequest req : targets) {
+            com.org.dos.support.sla.model.SlaPolicyTarget target = slaPolicyTargetRepository
+                    .findByPolicyIdAndPriority(policyId, req.priority())
+                    .orElseGet(() -> {
+                        com.org.dos.support.sla.model.SlaPolicyTarget created = new com.org.dos.support.sla.model.SlaPolicyTarget(
+                                policy, req.priority(), req.responseTargetMinutes(), req.resolutionTargetMinutes(),
+                                req.warningThresholdPcts(), Boolean.TRUE.equals(req.is24x7())
+                        );
+                        policy.addTarget(created);
+                        return created;
+                    });
+            target.setResponseTargetMinutes(req.responseTargetMinutes());
+            target.setResolutionTargetMinutes(req.resolutionTargetMinutes());
+            if (req.warningThresholdPcts() != null && !req.warningThresholdPcts().isBlank()) {
+                target.setWarningThresholdPcts(req.warningThresholdPcts());
+            }
+            if (req.is24x7() != null) {
+                target.set24x7(req.is24x7());
+            }
+            slaPolicyTargetRepository.save(target);
+        }
+        evictCache("dos:sla:policies");
+        auditService.logEvent("SLA_POLICY", String.valueOf(policyId), "UPDATE_TARGETS",
+                actor.getUsername(), "USER", "ROLE_ADMINISTRATOR",
+                String.format("{\"targetCount\":%d}", targets.size()));
+        return slaPolicyRepository.findById(policyId).orElse(policy).getTargets().stream()
+                .map(t -> new SlaPolicyTargetResponse(
+                        t.getId(), t.getPriority(), t.getResponseTargetMinutes(),
+                        t.getResolutionTargetMinutes(), t.getWarningThresholdPcts(), t.is24x7()))
+                .toList();
+    }
+
+    // --- Business Calendars & Holidays (FR-14, FR-38) ---
+
+    @Transactional(readOnly = true)
+    public List<BusinessCalendarResponse> getAllCalendars() {
+        return calendarRepository.findAll().stream()
+                .map(c -> new BusinessCalendarResponse(
+                        c.getId(), c.getCalendarName(), c.getTimezone(),
+                        c.getWorkStartTime().toString(), c.getWorkEndTime().toString(),
+                        c.getWorkDays(), c.isDefault()))
+                .toList();
+    }
+
+    @Transactional
+    public BusinessCalendarResponse createCalendar(BusinessCalendarRequest request, User actor) {
+        if (calendarRepository.findByCalendarNameIgnoreCase(request.calendarName()).isPresent()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "Calendar name already exists: " + request.calendarName());
+        }
+        java.time.LocalTime start = java.time.LocalTime.parse(request.workStartTime());
+        java.time.LocalTime end = java.time.LocalTime.parse(request.workEndTime());
+        if (!start.isBefore(end)) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "workStartTime must be before workEndTime");
+        }
+        BusinessCalendar cal = new BusinessCalendar(
+                request.calendarName(),
+                request.timezone() != null && !request.timezone().isBlank() ? request.timezone() : "UTC",
+                start,
+                end,
+                request.workDays() != null && !request.workDays().isBlank()
+                        ? request.workDays()
+                        : "MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY",
+                Boolean.TRUE.equals(request.isDefault())
+        );
+        cal = calendarRepository.save(cal);
+        auditService.logEvent("BUSINESS_CALENDAR", String.valueOf(cal.getId()), "CREATE",
+                actor.getUsername(), "USER", "ROLE_ADMINISTRATOR",
+                String.format("{\"name\":\"%s\"}", cal.getCalendarName()));
+        return new BusinessCalendarResponse(
+                cal.getId(), cal.getCalendarName(), cal.getTimezone(),
+                cal.getWorkStartTime().toString(), cal.getWorkEndTime().toString(),
+                cal.getWorkDays(), cal.isDefault());
+    }
+
+    @Transactional
+    public BusinessCalendarResponse updateCalendar(Long id, BusinessCalendarRequest request, User actor) {
+        BusinessCalendar cal = calendarRepository.findById(id)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Calendar not found: " + id));
+        if (request.calendarName() != null && !request.calendarName().isBlank()) cal.setCalendarName(request.calendarName());
+        if (request.timezone() != null && !request.timezone().isBlank()) cal.setTimezone(request.timezone());
+        if (request.workStartTime() != null && !request.workStartTime().isBlank()) {
+            cal.setWorkStartTime(java.time.LocalTime.parse(request.workStartTime()));
+        }
+        if (request.workEndTime() != null && !request.workEndTime().isBlank()) {
+            cal.setWorkEndTime(java.time.LocalTime.parse(request.workEndTime()));
+        }
+        if (!cal.getWorkStartTime().isBefore(cal.getWorkEndTime())) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "workStartTime must be before workEndTime");
+        }
+        if (request.workDays() != null && !request.workDays().isBlank()) cal.setWorkDays(request.workDays());
+        if (request.isDefault() != null) cal.setDefault(request.isDefault());
+        cal = calendarRepository.save(cal);
+        auditService.logEvent("BUSINESS_CALENDAR", String.valueOf(id), "UPDATE",
+                actor.getUsername(), "USER", "ROLE_ADMINISTRATOR",
+                String.format("{\"name\":\"%s\"}", cal.getCalendarName()));
+        return new BusinessCalendarResponse(
+                cal.getId(), cal.getCalendarName(), cal.getTimezone(),
+                cal.getWorkStartTime().toString(), cal.getWorkEndTime().toString(),
+                cal.getWorkDays(), cal.isDefault());
+    }
+
     // --- Calendar Holidays (FR-14, FR-38) ---
 
     @Transactional(readOnly = true)
@@ -223,7 +492,156 @@ public class AdminConfigService {
         return new HolidayResponse(holiday.getId(), calendar.getId(), holiday.getHolidayDate(), holiday.getHolidayName());
     }
 
+    @Transactional
+    public void deleteHoliday(Long id, User actor) {
+        CalendarHoliday holiday = holidayRepository.findById(id)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Holiday not found: " + id));
+        Long calendarId = holiday.getCalendar().getId();
+        holidayRepository.delete(holiday);
+        evictCache("dos:calendar:" + calendarId + ":holidays");
+        auditService.logEvent("CALENDAR_HOLIDAY", String.valueOf(id), "DELETE",
+                actor.getUsername(), "USER", "ROLE_ADMINISTRATOR",
+                String.format("{\"calendarId\":%d}", calendarId));
+    }
+
+    // --- Notification Rules (FR-25, FR-38, P1 §3.5) ---
+
+    @Transactional(readOnly = true)
+    public List<NotificationRuleResponse> getAllNotificationRules() {
+        if (notificationRuleRepository == null) return List.of();
+        return notificationRuleRepository.findAll().stream()
+                .map(this::toNotificationRuleDto)
+                .toList();
+    }
+
+    @Transactional
+    public NotificationRuleResponse createNotificationRule(NotificationRuleRequest request, User actor) {
+        com.org.dos.support.notification.model.NotificationRule rule =
+                new com.org.dos.support.notification.model.NotificationRule(
+                        request.ruleName(),
+                        request.eventType().trim().toUpperCase(),
+                        request.channel().trim().toUpperCase(),
+                        request.recipientSpec().trim(),
+                        request.active() == null || request.active()
+                );
+        rule = notificationRuleRepository.save(rule);
+        auditService.logEvent("NOTIFICATION_RULE", String.valueOf(rule.getId()), "CREATE",
+                actor.getUsername(), "USER", "ROLE_ADMINISTRATOR",
+                String.format("{\"eventType\":\"%s\",\"channel\":\"%s\"}", rule.getEventType(), rule.getChannel()));
+        return toNotificationRuleDto(rule);
+    }
+
+    @Transactional
+    public NotificationRuleResponse updateNotificationRule(Long id, NotificationRuleRequest request, User actor) {
+        com.org.dos.support.notification.model.NotificationRule rule = notificationRuleRepository.findById(id)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Notification rule not found: " + id));
+        rule.setRuleName(request.ruleName());
+        rule.setEventType(request.eventType().trim().toUpperCase());
+        rule.setChannel(request.channel().trim().toUpperCase());
+        rule.setRecipientSpec(request.recipientSpec().trim());
+        if (request.active() != null) {
+            rule.setActive(request.active());
+        }
+        rule = notificationRuleRepository.save(rule);
+        auditService.logEvent("NOTIFICATION_RULE", String.valueOf(id), "UPDATE",
+                actor.getUsername(), "USER", "ROLE_ADMINISTRATOR",
+                String.format("{\"eventType\":\"%s\",\"active\":%b}", rule.getEventType(), rule.isActive()));
+        return toNotificationRuleDto(rule);
+    }
+
+    @Transactional
+    public void deleteNotificationRule(Long id, User actor) {
+        if (!notificationRuleRepository.existsById(id)) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Notification rule not found: " + id);
+        }
+        notificationRuleRepository.deleteById(id);
+        auditService.logEvent("NOTIFICATION_RULE", String.valueOf(id), "DELETE",
+                actor.getUsername(), "USER", "ROLE_ADMINISTRATOR", "{}");
+    }
+
+    private NotificationRuleResponse toNotificationRuleDto(com.org.dos.support.notification.model.NotificationRule rule) {
+        return new NotificationRuleResponse(
+                rule.getId(),
+                rule.getRuleName(),
+                rule.getEventType(),
+                rule.getChannel(),
+                rule.getRecipientSpec(),
+                rule.isActive(),
+                rule.getCreatedAt()
+        );
+    }
+
+    // --- Queue Dead-Letter Replay (NFR-16, P1 §3.5) ---
+
+    @Transactional(readOnly = true)
+    public org.springframework.data.domain.Page<DeadLetterJobResponse> getDeadLetterJobs(
+            org.springframework.data.domain.Pageable pageable) {
+        if (jobQueueService == null) {
+            return org.springframework.data.domain.Page.empty(pageable);
+        }
+        return jobQueueService.getDeadLetterJobs(pageable)
+                .map(j -> new DeadLetterJobResponse(
+                        j.getId(),
+                        j.getJobId(),
+                        j.getQueueName(),
+                        j.getStatus().name(),
+                        j.getRetryCount(),
+                        j.getMaxRetries(),
+                        j.getErrorMessage(),
+                        j.getCreatedAt(),
+                        j.getUpdatedAt()
+                ));
+    }
+
+    @Transactional
+    public DeadLetterJobResponse replayDeadLetterJob(String jobId, User actor) {
+        if (jobQueueService == null) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "JobQueueService unavailable");
+        }
+        com.org.dos.support.queue.model.JobQueueBackup replayed = jobQueueService.replayDeadLetterJob(jobId);
+        auditService.logEvent("QUEUE_DLQ", jobId, "REPLAY",
+                actor.getUsername(), "USER", "ROLE_ADMINISTRATOR",
+                String.format("{\"queue\":\"%s\"}", replayed.getQueueName()));
+        return new DeadLetterJobResponse(
+                replayed.getId(),
+                replayed.getJobId(),
+                replayed.getQueueName(),
+                replayed.getStatus().name(),
+                replayed.getRetryCount(),
+                replayed.getMaxRetries(),
+                replayed.getErrorMessage(),
+                replayed.getCreatedAt(),
+                replayed.getUpdatedAt()
+        );
+    }
+
+    private void validateConfigValueByType(String valueType, String value) {
+        if (value == null || value.isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "Configuration value cannot be blank");
+        }
+        String type = valueType != null ? valueType.trim().toUpperCase() : "STRING";
+        try {
+            switch (type) {
+                case "INTEGER" -> Long.parseLong(value.trim());
+                case "DECIMAL" -> new java.math.BigDecimal(value.trim());
+                case "BOOLEAN" -> {
+                    String lower = value.trim().toLowerCase();
+                    if (!"true".equals(lower) && !"false".equals(lower)) {
+                        throw new IllegalArgumentException("Expected boolean true/false");
+                    }
+                }
+                default -> { /* STRING */ }
+            }
+        } catch (Exception ex) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Invalid value '" + value + "' for type " + type);
+        }
+    }
+
     private void evictCache(String key) {
+        if (key != null && key.startsWith("dos:config:") && dynamicConfigService != null) {
+            dynamicConfigService.evict(key.substring("dos:config:".length()));
+        }
         if (redisTemplate != null) {
             try {
                 redisTemplate.delete(key);

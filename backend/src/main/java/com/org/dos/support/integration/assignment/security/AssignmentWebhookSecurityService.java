@@ -1,11 +1,14 @@
 package com.org.dos.support.integration.assignment.security;
 
+import com.org.dos.support.audit.service.AuditService;
 import com.org.dos.support.common.error.BusinessException;
 import com.org.dos.support.common.error.ErrorCode;
 import com.org.dos.support.integration.repository.ProcessedWebhookEventRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Mac;
@@ -13,34 +16,72 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.HexFormat;
 
 /**
  * Service responsible for securing inbound external assignment webhooks.
  * Enforces HMAC-SHA256 signature verification, strict timestamp tolerance,
  * constant-time comparison (mitigating timing attacks), and replay protection.
- * Traceability: FR-12, §8.1, F-05
+ * Traceability: FR-12, §8.1, F-05, SEC-03
  */
 @Service
 public class AssignmentWebhookSecurityService {
 
     private static final Logger log = LoggerFactory.getLogger(AssignmentWebhookSecurityService.class);
     private static final String HMAC_ALGORITHM = "HmacSHA256";
+    public static final String KNOWN_DEV_WEBHOOK_SECRET = "dos-assignment-webhook-default-secret-2026";
 
     private final String webhookSecret;
     private final long timestampToleranceSeconds;
     private final boolean signatureVerificationEnabled;
     private final ProcessedWebhookEventRepository webhookEventRepository;
+    private final AuditService auditService;
 
     public AssignmentWebhookSecurityService(
-            @Value("${dos.integrations.assignment.webhook.secret:dos-assignment-webhook-default-secret-2026}") String webhookSecret,
+            @Value("${dos.integrations.assignment.webhook.secret:}") String webhookSecret,
             @Value("${dos.integrations.assignment.webhook.timestamp-tolerance-seconds:300}") long timestampToleranceSeconds,
             @Value("${dos.integrations.assignment.webhook.signature-verification-enabled:true}") boolean signatureVerificationEnabled,
             ProcessedWebhookEventRepository webhookEventRepository) {
-        this.webhookSecret = webhookSecret;
+        this(webhookSecret, timestampToleranceSeconds, signatureVerificationEnabled, webhookEventRepository, null, null);
+    }
+
+    public AssignmentWebhookSecurityService(
+            String webhookSecret,
+            long timestampToleranceSeconds,
+            boolean signatureVerificationEnabled,
+            ProcessedWebhookEventRepository webhookEventRepository,
+            Environment environment) {
+        this(webhookSecret, timestampToleranceSeconds, signatureVerificationEnabled, webhookEventRepository, environment, null);
+    }
+
+    @Autowired
+    public AssignmentWebhookSecurityService(
+            @Value("${dos.integrations.assignment.webhook.secret:}") String webhookSecret,
+            @Value("${dos.integrations.assignment.webhook.timestamp-tolerance-seconds:300}") long timestampToleranceSeconds,
+            @Value("${dos.integrations.assignment.webhook.signature-verification-enabled:true}") boolean signatureVerificationEnabled,
+            ProcessedWebhookEventRepository webhookEventRepository,
+            @Autowired(required = false) Environment environment,
+            @Autowired(required = false) AuditService auditService) {
+
+        boolean isProd = environment != null && Arrays.asList(environment.getActiveProfiles()).contains("prod");
+        if (isProd) {
+            if (!signatureVerificationEnabled) {
+                throw new IllegalStateException("Production startup failed: Webhook signature verification cannot be disabled in prod profile (SEC-03).");
+            }
+            if (webhookSecret == null || webhookSecret.trim().isBlank()) {
+                throw new IllegalStateException("Production startup failed: 'dos.integrations.assignment.webhook.secret' or 'ASSIGNMENT_WEBHOOK_SECRET' must be configured (SEC-03).");
+            }
+            if (KNOWN_DEV_WEBHOOK_SECRET.equals(webhookSecret.trim())) {
+                throw new IllegalStateException("Production startup failed: Webhook secret cannot use the default development/sample secret (SEC-03). Configure a unique ASSIGNMENT_WEBHOOK_SECRET.");
+            }
+        }
+
+        this.webhookSecret = webhookSecret != null ? webhookSecret.trim() : "";
         this.timestampToleranceSeconds = timestampToleranceSeconds;
         this.signatureVerificationEnabled = signatureVerificationEnabled;
         this.webhookEventRepository = webhookEventRepository;
+        this.auditService = auditService;
     }
 
     /**
@@ -55,6 +96,11 @@ public class AssignmentWebhookSecurityService {
         if (!signatureVerificationEnabled) {
             log.warn("Webhook signature verification is disabled by configuration");
             return;
+        }
+
+        if (webhookSecret == null || webhookSecret.isBlank()) {
+            log.error("Assignment webhook verification rejected: webhook secret is not configured on server (SEC-03)");
+            throw new BusinessException(ErrorCode.ACCESS_DENIED, "Webhook secret is not configured on server");
         }
 
         // 1. Signature presence validation
@@ -89,6 +135,7 @@ public class AssignmentWebhookSecurityService {
         if (timeDrift > toleranceMillis) {
             log.warn("Rejected webhook: timestamp drift of {}ms exceeds allowed tolerance of {}ms (timestamp: {}, now: {})",
                     timeDrift, toleranceMillis, timestampMillis, now);
+            recordSecurityAudit("WEBHOOK_REPLAY_REJECTED", java.util.Map.of("timeDriftMs", timeDrift));
             throw new BusinessException(ErrorCode.WEBHOOK_REPLAY_DETECTED,
                     "Webhook timestamp is outside tolerance window (" + timestampToleranceSeconds + "s)");
         }
@@ -103,6 +150,7 @@ public class AssignmentWebhookSecurityService {
         // Constant-time comparison protects against side-channel timing attacks
         if (!MessageDigest.isEqual(expectedBytes, providedBytes)) {
             log.warn("Rejected webhook: HMAC-SHA256 signature mismatch");
+            recordSecurityAudit("WEBHOOK_SIGNATURE_REJECTED", java.util.Map.of("idempotencyKey", idempotencyKey != null ? idempotencyKey : ""));
             throw new BusinessException(ErrorCode.INVALID_SIGNATURE, "Invalid webhook HMAC-SHA256 signature");
         }
 
@@ -159,5 +207,12 @@ public class AssignmentWebhookSecurityService {
 
     public String getWebhookSecret() {
         return webhookSecret;
+    }
+
+    private void recordSecurityAudit(String action, java.util.Map<String, ?> details) {
+        if (auditService != null) {
+            auditService.logSecurityEvent("WEBHOOK", "ASSIGNMENT_CALLBACK", action,
+                    "EXTERNAL_WEBHOOK", "INTEGRATION", null, details);
+        }
     }
 }

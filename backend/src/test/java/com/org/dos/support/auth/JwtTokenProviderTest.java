@@ -3,7 +3,7 @@ package com.org.dos.support.auth;
 import com.org.dos.support.auth.model.Role;
 import com.org.dos.support.auth.model.User;
 import com.org.dos.support.auth.security.JwtTokenProvider;
-import io.jsonwebtoken.Claims;
+import com.org.dos.support.auth.security.TokenClaims;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -52,14 +52,13 @@ class JwtTokenProviderTest {
         assertEquals("testuser", tokenProvider.getUsernameFromToken(token));
         assertEquals(42L, tokenProvider.getUserIdFromToken(token));
 
-        Claims claims = tokenProvider.parseClaims(token);
-        assertEquals("EMP-999", claims.get("employeeId"));
-        assertEquals("John Doe", claims.get("fullName"));
-        assertEquals("john.doe@dos.local", claims.get("email"));
-        assertEquals("IT Support", claims.get("department"));
+        TokenClaims claims = tokenProvider.parseClaims(token);
+        assertEquals("EMP-999", claims.employeeId());
+        assertEquals("John Doe", claims.fullName());
+        assertEquals("john.doe@dos.local", claims.email());
+        assertEquals("IT Support", claims.department());
 
-        @SuppressWarnings("unchecked")
-        List<String> roles = claims.get("roles", List.class);
+        List<String> roles = claims.roles();
         assertNotNull(roles);
         assertTrue(roles.contains("ROLE_SUPPORT_AGENT"));
         assertTrue(roles.contains("ROLE_REQUESTER"));
@@ -97,5 +96,50 @@ class JwtTokenProviderTest {
         String tamperedToken = token.substring(0, token.length() - 6) + "XXXXXX";
 
         assertFalse(tokenProvider.validateToken(tamperedToken));
+    }
+
+    @Test
+    @DisplayName("SEC-01: Missing or blank JWT secret throws IllegalStateException")
+    void testMissingJwtSecretThrowsException() {
+        assertThrows(IllegalStateException.class, () -> new JwtTokenProvider("", 900000L));
+        assertThrows(IllegalStateException.class, () -> new JwtTokenProvider(null, 900000L));
+        assertThrows(IllegalStateException.class, () -> new JwtTokenProvider("   ", 900000L));
+    }
+
+    @Test
+    @DisplayName("SEC-01: Short JWT secret (<256 bits) throws IllegalStateException")
+    void testShortJwtSecretThrowsException() {
+        // Base64 encoding of 16 bytes (128 bits)
+        String shortSecret = java.util.Base64.getEncoder().encodeToString(new byte[16]);
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> new JwtTokenProvider(shortSecret, 900000L));
+        assertTrue(ex.getMessage().contains("at least 256 bits"));
+    }
+
+    @Test
+    @DisplayName("SEC-01: Production profile rejects known default dev secret")
+    void testProdProfileRejectsDefaultDevSecret() {
+        org.springframework.mock.env.MockEnvironment prodEnv = new org.springframework.mock.env.MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> new JwtTokenProvider(SECRET, 900000L, prodEnv));
+        assertTrue(ex.getMessage().contains("cannot use the default development/sample key"));
+    }
+
+    @Test
+    @DisplayName("SEC-01: Production profile accepts custom 256-bit secret")
+    void testProdProfileAcceptsCustomSecret() {
+        org.springframework.mock.env.MockEnvironment prodEnv = new org.springframework.mock.env.MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+
+        byte[] customBytes = new byte[32];
+        new java.security.SecureRandom().nextBytes(customBytes);
+        String customSecret = java.util.Base64.getEncoder().encodeToString(customBytes);
+
+        JwtTokenProvider prodProvider = new JwtTokenProvider(customSecret, 900000L, prodEnv);
+        String token = prodProvider.generateAccessToken(testUser);
+        assertNotNull(token);
+        assertTrue(prodProvider.validateToken(token));
     }
 }

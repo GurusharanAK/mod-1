@@ -1,20 +1,20 @@
 package com.org.dos.support.ticket.model;
 
 /**
- * Ticket lifecycle statuses.
- * Note: 'SLA at Risk' is treated as an indicator flag/event (is_sla_at_risk),
- * strictly separated from lifecycle state per SRS §4.1 / v1.1.
- * Traceability: FR-13, FR-18, FR-32, FR-33, FR-34
+ * Exact 12-state SRS v1.2 Ticket Lifecycle states (14 enum values including sub-states
+ * DUPLICATE and REJECTED / TRIAGE / MANUAL_TRIAGE).
+ * Traceability: FR-05, FR-07, FR-17, FR-18, FR-19
  */
 public enum TicketStatus {
-    NEW,
-    TRIAGED,
+    SUBMITTED,
+    TRIAGE,
     MANUAL_TRIAGE,
+    CLASSIFIED,
+    ASSIGNMENT_PENDING,
     ASSIGNED,
     IN_PROGRESS,
     PENDING_REQUESTER,
     RESOLVED,
-    CONFIRMED,
     CLOSED,
     REOPENED,
     CANCELLED,

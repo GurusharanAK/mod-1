@@ -3,6 +3,8 @@ package com.org.dos.support.ticket.model;
 import com.org.dos.support.attachment.model.TicketAttachment;
 import com.org.dos.support.auth.model.User;
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,14 +42,17 @@ public class Ticket {
     private String description;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "submission_type", nullable = false, length = 50)
     private TicketType submissionType = TicketType.BUG;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "status", nullable = false, length = 50)
-    private TicketStatus status = TicketStatus.NEW;
+    private TicketStatus status = TicketStatus.SUBMITTED;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "priority", length = 10)
     private TicketPriority priority;
 
@@ -79,6 +84,9 @@ public class Ticket {
 
     @Column(name = "requester_manager", length = 150)
     private String requesterManager;
+
+    @Column(name = "requester_phone", length = 30)
+    private String requesterPhone;
 
     // --- Assignment Attributes (FR-11, FR-12) ---
     @Column(name = "department_id")
@@ -128,6 +136,9 @@ public class Ticket {
     @Column(name = "sla_last_paused_at")
     private Instant slaLastPausedAt;
 
+    @Column(name = "pending_requester_since")
+    private Instant pendingRequesterSince;
+
     // --- Resolution & Closure (FR-19, FR-20, FR-32, FR-34) ---
     @Column(name = "resolution_summary", columnDefinition = "TEXT")
     private String resolutionSummary;
@@ -147,6 +158,9 @@ public class Ticket {
 
     @Column(name = "cancellation_reason", length = 255)
     private String cancellationReason;
+
+    @Column(name = "duplicate_of_ticket_number", length = 30)
+    private String duplicateOfTicketNumber;
 
     // --- Attachments (FR-02) ---
     @OneToMany(mappedBy = "ticket", cascade = CascadeType.ALL, orphanRemoval = true)
@@ -172,11 +186,29 @@ public class Ticket {
             String requesterDepartment,
             String requesterLocation,
             String requesterManager) {
+        this(ticketNumber, title, description, submissionType, requester, requesterEmpId,
+                requesterName, requesterEmail, requesterDepartment, requesterLocation,
+                requesterManager, requester != null ? requester.getContactPhone() : null);
+    }
+
+    public Ticket(
+            String ticketNumber,
+            String title,
+            String description,
+            TicketType submissionType,
+            User requester,
+            String requesterEmpId,
+            String requesterName,
+            String requesterEmail,
+            String requesterDepartment,
+            String requesterLocation,
+            String requesterManager,
+            String requesterPhone) {
         this.ticketNumber = ticketNumber;
         this.title = title;
         this.description = description;
         this.submissionType = submissionType != null ? submissionType : TicketType.BUG;
-        this.status = TicketStatus.NEW;
+        this.status = TicketStatus.SUBMITTED;
         this.requester = requester;
         this.requesterEmpId = requesterEmpId;
         this.requesterName = requesterName;
@@ -184,6 +216,7 @@ public class Ticket {
         this.requesterDepartment = requesterDepartment;
         this.requesterLocation = requesterLocation;
         this.requesterManager = requesterManager;
+        this.requesterPhone = requesterPhone;
         this.createdAt = Instant.now();
         this.updatedAt = Instant.now();
     }
@@ -255,6 +288,9 @@ public class Ticket {
     public String getRequesterManager() { return requesterManager; }
     public void setRequesterManager(String requesterManager) { this.requesterManager = requesterManager; }
 
+    public String getRequesterPhone() { return requesterPhone; }
+    public void setRequesterPhone(String requesterPhone) { this.requesterPhone = requesterPhone; }
+
     public Long getDepartmentId() { return departmentId; }
     public void setDepartmentId(Long departmentId) { this.departmentId = departmentId; }
 
@@ -300,6 +336,9 @@ public class Ticket {
     public Instant getSlaLastPausedAt() { return slaLastPausedAt; }
     public void setSlaLastPausedAt(Instant slaLastPausedAt) { this.slaLastPausedAt = slaLastPausedAt; }
 
+    public Instant getPendingRequesterSince() { return pendingRequesterSince; }
+    public void setPendingRequesterSince(Instant pendingRequesterSince) { this.pendingRequesterSince = pendingRequesterSince; }
+
     public String getResolutionSummary() { return resolutionSummary; }
     public void setResolutionSummary(String resolutionSummary) { this.resolutionSummary = resolutionSummary; }
 
@@ -317,6 +356,9 @@ public class Ticket {
 
     public String getCancellationReason() { return cancellationReason; }
     public void setCancellationReason(String cancellationReason) { this.cancellationReason = cancellationReason; }
+
+    public String getDuplicateOfTicketNumber() { return duplicateOfTicketNumber; }
+    public void setDuplicateOfTicketNumber(String duplicateOfTicketNumber) { this.duplicateOfTicketNumber = duplicateOfTicketNumber; }
 
     public List<TicketAttachment> getAttachments() { return attachments; }
     public void setAttachments(List<TicketAttachment> attachments) { this.attachments = attachments; }

@@ -2,8 +2,12 @@ package com.org.dos.support.auth.repository;
 
 import com.org.dos.support.auth.model.User;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.Optional;
 
 /**
@@ -24,4 +28,16 @@ public interface UserRepository extends JpaRepository<User, Long> {
     boolean existsByEmail(String email);
 
     boolean existsByEmployeeId(String employeeId);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE User u SET u.failedLoginAttempts = u.failedLoginAttempts + 1, " +
+           "u.lockoutUntil = CASE WHEN (u.failedLoginAttempts + 1) >= :maxAttempts THEN :lockoutUntil ELSE u.lockoutUntil END " +
+           "WHERE u.id = :userId")
+    int incrementFailedLoginAttempts(@Param("userId") Long userId,
+                                     @Param("maxAttempts") int maxAttempts,
+                                     @Param("lockoutUntil") Instant lockoutUntil);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE User u SET u.failedLoginAttempts = 0, u.lockoutUntil = NULL WHERE u.id = :userId")
+    int resetFailedLoginAttempts(@Param("userId") Long userId);
 }

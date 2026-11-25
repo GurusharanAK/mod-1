@@ -36,7 +36,7 @@ class TicketNumberGeneratorTest {
         String id1 = generator.generateTicketNumber();
         String id2 = generator.generateTicketNumber();
 
-        String expectedDate = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
+        String expectedDate = LocalDate.now(java.time.ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("yyyyMMdd"));
         String expectedPrefix = "DOS-" + expectedDate + "-";
 
         assertTrue(id1.startsWith(expectedPrefix));

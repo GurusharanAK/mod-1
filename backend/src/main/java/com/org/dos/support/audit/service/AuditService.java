@@ -10,10 +10,12 @@ import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -23,7 +25,8 @@ import java.util.Optional;
 /**
  * Service managing tamper-evident audit logging and cryptographic integrity verification.
  * Uses database-backed pessimistic locking to ensure consistent hash chains across multiple instances.
- * Traceability: FR-26, NFR-06, F-14
+ * Supports both atomic business-operation logging (REQUIRED) and durable failure/security event logging (REQUIRES_NEW).
+ * Traceability: FR-26, NFR-06, F-14, F-5A2-03
  */
 @Service
 public class AuditService {
@@ -34,6 +37,10 @@ public class AuditService {
     private final AuditHashChainService hashChainService;
     private final AuditChainLockRepository lockRepository;
 
+    @Autowired
+    @Lazy
+    private AuditService self;
+
     public AuditService(
             AuditLogRepository auditRepository,
             AuditHashChainService hashChainService,
@@ -43,8 +50,19 @@ public class AuditService {
         this.lockRepository = lockRepository;
     }
 
+    public void setSelf(AuditService self) {
+        this.self = self;
+    }
+
+    public AuditService getSelf() {
+        return self != null ? self : this;
+    }
+
     @PostConstruct
     public void initLock() {
+        if (self == null) {
+            self = this;
+        }
         if (lockRepository != null) {
             try {
                 if (!lockRepository.existsById(1L)) {
@@ -57,10 +75,11 @@ public class AuditService {
     }
 
     /**
-     * Appends an audit entry and updates the cryptographic hash chain atomically.
-     * Uses database-backed locking instead of JVM-local synchronized to coordinate across nodes.
+     * Appends an audit entry within the current business transaction (Propagation.REQUIRED).
+     * Preserves atomicity with the surrounding business operation: if the business transaction
+     * rolls back, the audit record also rolls back.
      */
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(propagation = Propagation.REQUIRED, isolation = Isolation.READ_COMMITTED)
     public AuditLog logEvent(
             String entityType,
             String entityId,
@@ -70,6 +89,97 @@ public class AuditService {
             String actorRole,
             String details) {
 
+        return doAppendLog(entityType, entityId, action, actorId, actorType, actorRole, details);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRED, isolation = Isolation.READ_COMMITTED)
+    public AuditLog logEvent(
+            String entityType,
+            String entityId,
+            String action,
+            String actorId,
+            String actorType,
+            String actorRole,
+            java.util.Map<String, ?> details) {
+
+        return doAppendLog(entityType, entityId, action, actorId, actorType, actorRole, details);
+    }
+
+    /**
+     * Appends a failure, rejection, or error audit entry in an independent transaction (Propagation.REQUIRES_NEW).
+     * Ensures that failure records survive rollback of the originating business transaction.
+     * Intercepted by Spring transaction proxy to suspend the outer business transaction.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
+    public AuditLog logFailureEvent(
+            String entityType,
+            String entityId,
+            String action,
+            String actorId,
+            String actorType,
+            String actorRole,
+            String details) {
+
+        return doAppendLog(entityType, entityId, action, actorId, actorType, actorRole, details);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
+    public AuditLog logFailureEvent(
+            String entityType,
+            String entityId,
+            String action,
+            String actorId,
+            String actorType,
+            String actorRole,
+            java.util.Map<String, ?> details) {
+
+        return doAppendLog(entityType, entityId, action, actorId, actorType, actorRole, details);
+    }
+
+    /**
+     * Appends a security audit entry (e.g. authentication failure, authorization rejection,
+     * token tampering) in an independent transaction (Propagation.REQUIRES_NEW).
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
+    public AuditLog logSecurityEvent(
+            String entityType,
+            String entityId,
+            String action,
+            String actorId,
+            String actorType,
+            String actorRole,
+            String details) {
+
+        return doAppendLog(entityType, entityId, action, actorId, actorType, actorRole, details);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
+    public AuditLog logSecurityEvent(
+            String entityType,
+            String entityId,
+            String action,
+            String actorId,
+            String actorType,
+            String actorRole,
+            java.util.Map<String, ?> details) {
+
+        return doAppendLog(entityType, entityId, action, actorId, actorType, actorRole, details);
+    }
+
+    /**
+     * Core append logic shared across propagation boundaries.
+     * Acquires pessimistic database lock on audit_chain_lock, fetches the latest committed hash,
+     * canonicalizes details, computes the deterministic SHA-256 hash, and performs a single atomic INSERT.
+     */
+    private AuditLog doAppendLog(
+            String entityType,
+            String entityId,
+            String action,
+            String actorId,
+            String actorType,
+            String actorRole,
+            Object details) {
+
         // 1. Database-backed pessimistic locking across all instances
         acquireChainLock();
 
@@ -77,33 +187,39 @@ public class AuditService {
         Optional<AuditLog> latest = auditRepository.findTopByOrderByIdDesc();
         String previousHash = latest.map(AuditLog::getCurrentHash).orElse(AuditHashChainService.GENESIS_HASH);
 
-        // 3. Pre-persist entry to obtain database-generated ID
-        AuditLog entry = new AuditLog(
+        // 3. Generate deterministic single-INSERT fields (no post-insert UPDATE)
+        String normalizedActorId = actorId != null ? actorId : "SYSTEM";
+        String normalizedActorType = actorType != null ? actorType : "SERVICE";
+        String canonicalDetails = hashChainService.canonicalizeDetails(details);
+        String eventUuid = java.util.UUID.randomUUID().toString();
+        Instant createdAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+
+        String currentHash = hashChainService.computeEntryHash(
+                previousHash,
+                eventUuid,
                 entityType,
                 entityId,
                 action,
-                actorId != null ? actorId : "SYSTEM",
-                actorType != null ? actorType : "SERVICE",
+                normalizedActorId,
+                normalizedActorType,
                 actorRole,
-                details != null ? details : "{}",
-                previousHash,
-                AuditHashChainService.GENESIS_HASH
+                canonicalDetails,
+                createdAt
         );
-        entry = auditRepository.saveAndFlush(entry);
 
-        // 4. Compute authoritative cryptographic hash
-        String currentHash = hashChainService.computeEntryHash(
+        AuditLog entry = new AuditLog(
+                eventUuid,
+                entityType,
+                entityId,
+                action,
+                normalizedActorId,
+                normalizedActorType,
+                actorRole,
+                canonicalDetails,
                 previousHash,
-                entry.getId(),
-                entry.getActorId(),
-                entry.getActorType(),
-                entry.getAction(),
-                entry.getEntityType(),
-                entry.getEntityId(),
-                entry.getCreatedAt(),
-                entry.getDetails()
+                currentHash,
+                createdAt
         );
-        entry.setCurrentHash(currentHash);
         entry = auditRepository.saveAndFlush(entry);
 
         log.debug("Appended audit log [ID: {}] {} on {} [{}] by [{}] - Hash: {}",
@@ -131,67 +247,80 @@ public class AuditService {
     }
 
     /**
-     * Verifies the cryptographic integrity of the entire audit chain from genesis.
+     * Verifies the cryptographic integrity of the entire audit chain from genesis
+     * using chunked pagination (500 entries per page).
      */
     @Transactional(readOnly = true)
     public AuditVerificationResponse verifyChainIntegrity() {
-        List<AuditLog> entries = auditRepository.findAllByOrderByIdAsc();
-
-        if (entries.isEmpty()) {
-            return new AuditVerificationResponse(true, 0, null, "Audit log is empty; genesis valid.");
-        }
-
+        final int pageSize = 500;
+        int pageNum = 0;
+        int checkedCount = 0;
         String expectedPreviousHash = AuditHashChainService.GENESIS_HASH;
 
-        for (int i = 0; i < entries.size(); i++) {
-            AuditLog entry = entries.get(i);
-
-            // 1. Check previous hash pointer
-            if (!expectedPreviousHash.equals(entry.getPreviousHash())) {
-                log.error("Audit chain broken at ID [{}]: expected previous hash [{}] but found [{}]",
-                        entry.getId(), expectedPreviousHash, entry.getPreviousHash());
-                return new AuditVerificationResponse(
-                        false,
-                        i,
-                        entry.getId(),
-                        String.format("Chain linkage broken at ID %d: previous hash mismatch", entry.getId())
-                );
+        org.springframework.data.domain.Page<AuditLog> page;
+        do {
+            page = auditRepository.findAllByOrderByIdAsc(org.springframework.data.domain.PageRequest.of(pageNum, pageSize));
+            if (pageNum == 0 && page.isEmpty()) {
+                return new AuditVerificationResponse(true, 0, null, "Audit log is empty; genesis valid.");
             }
 
-            // 2. Recompute current hash and verify payload tamper-evidence
-            String computedHash = hashChainService.computeEntryHash(
-                    entry.getPreviousHash(),
-                    entry.getId(),
-                    entry.getActorId(),
-                    entry.getActorType(),
-                    entry.getAction(),
-                    entry.getEntityType(),
-                    entry.getEntityId(),
-                    entry.getCreatedAt(),
-                    entry.getDetails()
-            );
+            for (AuditLog entry : page.getContent()) {
+                if (!expectedPreviousHash.equals(entry.getPreviousHash())) {
+                    log.error("Audit chain broken at ID [{}]: expected previous hash [{}] but found [{}]",
+                            entry.getId(), expectedPreviousHash, entry.getPreviousHash());
+                    return new AuditVerificationResponse(
+                            false,
+                            checkedCount,
+                            entry.getId(),
+                            String.format("Chain linkage broken at ID %d: previous hash mismatch", entry.getId())
+                    );
+                }
 
-            if (!computedHash.equals(entry.getCurrentHash())) {
-                log.error("Audit entry tampering detected at ID [{}]: stored hash [{}] != recomputed hash [{}]",
-                        entry.getId(), entry.getCurrentHash(), computedHash);
-                return new AuditVerificationResponse(
-                        false,
-                        i,
-                        entry.getId(),
-                        String.format("Data tampering detected at ID %d: entry content does not match cryptographic hash", entry.getId())
+                String computedHash = hashChainService.computeEntryHash(
+                        entry.getPreviousHash(),
+                        entry.getEventUuid(),
+                        entry.getEntityType(),
+                        entry.getEntityId(),
+                        entry.getAction(),
+                        entry.getActorId(),
+                        entry.getActorType(),
+                        entry.getActorRole(),
+                        entry.getDetails(),
+                        entry.getCreatedAt()
                 );
+
+                if (!computedHash.equals(entry.getCurrentHash())) {
+                    log.error("Audit entry tampering detected at ID [{}]: stored hash [{}] != recomputed hash [{}]",
+                            entry.getId(), entry.getCurrentHash(), computedHash);
+                    return new AuditVerificationResponse(
+                            false,
+                            checkedCount,
+                            entry.getId(),
+                            String.format("Data tampering detected at ID %d: entry content does not match cryptographic hash", entry.getId())
+                    );
+                }
+
+                expectedPreviousHash = entry.getCurrentHash();
+                checkedCount++;
             }
+            pageNum++;
+        } while (page.hasNext());
 
-            expectedPreviousHash = entry.getCurrentHash();
-        }
-
-        log.info("Cryptographic audit chain successfully verified across all {} entries.", entries.size());
+        log.info("Cryptographic audit chain successfully verified across all {} entries.", checkedCount);
         return new AuditVerificationResponse(
                 true,
-                entries.size(),
+                checkedCount,
                 null,
-                String.format("Cryptographic hash chain is fully valid and untampered across %d entries.", entries.size())
+                String.format("Cryptographic hash chain is fully valid and untampered across %d entries.", checkedCount)
         );
+    }
+
+    /**
+     * Alias for verifyChainIntegrity().
+     */
+    @Transactional(readOnly = true)
+    public AuditVerificationResponse verifyChain() {
+        return verifyChainIntegrity();
     }
 
     @Transactional(readOnly = true)

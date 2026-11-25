@@ -15,7 +15,7 @@ describe('TicketHistoryView Component (F-12)', () => {
     {
       id: 1,
       fromStatus: null,
-      toStatus: 'NEW',
+      toStatus: 'SUBMITTED',
       actorName: 'John Requester',
       actorType: 'REQUESTER',
       transitionReason: 'Ticket submitted via portal',
@@ -23,8 +23,8 @@ describe('TicketHistoryView Component (F-12)', () => {
     },
     {
       id: 2,
-      fromStatus: 'NEW',
-      toStatus: 'TRIAGED',
+      fromStatus: 'SUBMITTED',
+      toStatus: 'CLASSIFIED',
       actorName: 'AI Triage Engine',
       actorType: 'SYSTEM',
       transitionReason: 'Automated triage applied P2 priority',
@@ -32,7 +32,7 @@ describe('TicketHistoryView Component (F-12)', () => {
     },
     {
       id: 3,
-      fromStatus: 'TRIAGED',
+      fromStatus: 'CLASSIFIED',
       toStatus: 'IN_PROGRESS',
       actorName: 'Alice Engineer',
       actorType: 'RESOLVER',
@@ -94,8 +94,8 @@ describe('TicketHistoryView Component (F-12)', () => {
     expect(screen.getByText('Alice Engineer')).toBeInTheDocument();
 
     // Verify statuses
-    expect(screen.getAllByText('NEW')).toHaveLength(2);
-    expect(screen.getAllByText('TRIAGED')).toHaveLength(2);
+    expect(screen.getAllByText('SUBMITTED')).toHaveLength(3);
+    expect(screen.getAllByText('CLASSIFIED')).toHaveLength(2);
     expect(screen.getByText('IN PROGRESS')).toBeInTheDocument();
 
     // Verify reasons

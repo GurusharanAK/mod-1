@@ -18,10 +18,14 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3ClientBuilder;
+import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.model.*;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 
 import java.io.InputStream;
 import java.net.URI;
+import java.time.Duration;
 
 /**
  * Amazon S3 and MinIO-compatible object storage service implementation.
@@ -39,22 +43,48 @@ public class S3StorageService implements StorageService, AutoCloseable {
     private final String region;
     private final String bucket;
     private final S3Client s3Client;
+    private final S3Presigner s3Presigner;
+    private final long presignedUrlExpirationSeconds;
+    private final boolean usePresignedDownloadUrl;
 
+    public S3StorageService(
+            String endpoint,
+            String region,
+            String accessKey,
+            String secretKey,
+            String bucket,
+            S3Client s3Client) {
+        this(endpoint, region, accessKey, secretKey, bucket, s3Client, null, 900L, false);
+    }
+
+    @Autowired
     public S3StorageService(
             @Value("${dos.storage.s3.endpoint:http://localhost:9000}") String endpoint,
             @Value("${dos.storage.s3.region:us-east-1}") String region,
             @Value("${dos.storage.s3.access-key:}") String accessKey,
             @Value("${dos.storage.s3.secret-key:}") String secretKey,
             @Value("${dos.storage.s3.bucket:dos-attachments}") String bucket,
-            @Autowired(required = false) S3Client s3Client) {
+            @Autowired(required = false) S3Client s3Client,
+            @Autowired(required = false) S3Presigner s3Presigner,
+            @Value("${dos.storage.s3.presigned-url-expiration-seconds:900}") long presignedUrlExpirationSeconds,
+            @Value("${dos.storage.s3.use-presigned-download-url:false}") boolean usePresignedDownloadUrl) {
         this.endpoint = endpoint;
         this.region = (region != null && !region.isBlank()) ? region : "us-east-1";
         this.bucket = (bucket != null && !bucket.isBlank()) ? bucket : "dos-attachments";
+        this.presignedUrlExpirationSeconds = Math.max(30L, presignedUrlExpirationSeconds);
+        this.usePresignedDownloadUrl = usePresignedDownloadUrl;
 
         if (s3Client != null) {
             this.s3Client = s3Client;
         } else {
             this.s3Client = buildS3Client(this.endpoint, this.region, accessKey, secretKey);
+        }
+        if (s3Presigner != null) {
+            this.s3Presigner = s3Presigner;
+        } else if (s3Client == null) {
+            this.s3Presigner = buildS3Presigner(this.endpoint, this.region, accessKey, secretKey);
+        } else {
+            this.s3Presigner = null;
         }
     }
 
@@ -136,7 +166,37 @@ public class S3StorageService implements StorageService, AutoCloseable {
 
     @Override
     public String generateDownloadUrl(String storageKey, String originalFileName) {
+        if (usePresignedDownloadUrl && s3Presigner != null) {
+            return generatePresignedDownloadUrl(storageKey, originalFileName);
+        }
         return "/api/v1/attachments/download?key=" + sanitizeKey(storageKey);
+    }
+
+    public String generatePresignedDownloadUrl(String storageKey, String originalFileName) {
+        if (s3Presigner == null) {
+            return "/api/v1/attachments/download?key=" + sanitizeKey(storageKey);
+        }
+        String effectiveKey = sanitizeKey(storageKey);
+        String disposition = (originalFileName != null && !originalFileName.isBlank())
+                ? "inline; filename=\"" + originalFileName.replace("\"", "_") + "\""
+                : "inline";
+
+        GetObjectRequest getObjectRequest = GetObjectRequest.builder()
+                .bucket(bucket)
+                .key(effectiveKey)
+                .responseContentDisposition(disposition)
+                .build();
+
+        GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
+                .signatureDuration(Duration.ofSeconds(presignedUrlExpirationSeconds))
+                .getObjectRequest(getObjectRequest)
+                .build();
+
+        return s3Presigner.presignGetObject(presignRequest).url().toString();
+    }
+
+    public long getPresignedUrlExpirationSeconds() {
+        return presignedUrlExpirationSeconds;
     }
 
     @Override
@@ -210,6 +270,29 @@ public class S3StorageService implements StorageService, AutoCloseable {
         }
     }
 
+    private S3Presigner buildS3Presigner(String endpoint, String region, String accessKey, String secretKey) {
+        try {
+            S3Presigner.Builder builder = S3Presigner.builder()
+                    .region(Region.of(region))
+                    .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build());
+
+            if (endpoint != null && !endpoint.isBlank()) {
+                builder.endpointOverride(URI.create(endpoint));
+            }
+            if (accessKey != null && !accessKey.isBlank() && secretKey != null && !secretKey.isBlank()) {
+                builder.credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(accessKey, secretKey)
+                ));
+            } else {
+                builder.credentialsProvider(DefaultCredentialsProvider.create());
+            }
+            return builder.build();
+        } catch (Exception e) {
+            log.warn("Could not initialize S3Presigner for endpoint [{}]: {}", endpoint, e.getMessage());
+            return null;
+        }
+    }
+
     private String sanitizeKey(String key) {
         if (key == null) return "";
         return key.replace("\\", "/").replaceAll("^/+", "");
@@ -226,6 +309,13 @@ public class S3StorageService implements StorageService, AutoCloseable {
     @Override
     @PreDestroy
     public void close() {
+        if (s3Presigner != null) {
+            try {
+                s3Presigner.close();
+            } catch (Exception e) {
+                log.debug("Error while closing S3Presigner: {}", e.getMessage());
+            }
+        }
         if (s3Client != null) {
             try {
                 s3Client.close();

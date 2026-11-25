@@ -12,14 +12,15 @@ export interface User {
 }
 
 export type TicketStatus =
-  | 'NEW'
-  | 'TRIAGED'
+  | 'SUBMITTED'
+  | 'TRIAGE'
   | 'MANUAL_TRIAGE'
+  | 'CLASSIFIED'
+  | 'ASSIGNMENT_PENDING'
   | 'ASSIGNED'
   | 'IN_PROGRESS'
   | 'PENDING_REQUESTER'
   | 'RESOLVED'
-  | 'CONFIRMED'
   | 'CLOSED'
   | 'REOPENED'
   | 'CANCELLED'
@@ -29,9 +30,31 @@ export type TicketStatus =
 export type TicketPriority = 'P1' | 'P2' | 'P3' | 'P4';
 export type TicketType = 'REQUEST' | 'BUG' | 'INCIDENT' | 'OTHER';
 
+export interface RequesterInfo {
+  id?: number;
+  empId: string;
+  name: string;
+  email: string;
+  department: string;
+  location: string;
+  manager?: string;
+  contactPhone?: string;
+}
+
+export interface IntegrationLink {
+  id: number;
+  systemType: string;
+  externalId: string;
+  externalKey: string;
+  externalUrl?: string;
+  syncStatus: string;
+  lastSyncAt?: string;
+}
+
 export interface TicketSummary {
   id: number;
   ticketNumber: string;
+  version?: number;
   title: string;
   description: string;
   submissionType: TicketType;
@@ -39,15 +62,20 @@ export interface TicketSummary {
   priority?: TicketPriority;
   category?: string;
   affectedService?: string;
+  requester?: RequesterInfo;
   requesterName: string;
   requesterDepartment: string;
   assignedTeam?: string;
+  assignedUserId?: number;
   assignedUserName?: string;
   slaAtRisk: boolean;
   slaBreached: boolean;
+  slaPausedTotalSeconds?: number;
   createdAt: string;
+  updatedAt?: string;
   resolutionSummary?: string;
   rootCauseCategory?: string;
+  duplicateOfTicketNumber?: string;
 }
 
 export interface TicketDetail extends TicketSummary {
@@ -55,6 +83,7 @@ export interface TicketDetail extends TicketSummary {
   requesterEmail: string;
   requesterLocation: string;
   requesterManager?: string;
+  requesterContactPhone?: string;
   responseDeadline?: string;
   resolutionDeadline?: string;
   firstRespondedAt?: string;
@@ -63,6 +92,7 @@ export interface TicketDetail extends TicketSummary {
   slaPausedTotalSeconds: number;
   attachments?: TicketAttachment[];
   comments?: TicketComment[];
+  integrationLinks?: IntegrationLink[];
 }
 
 export interface TicketAttachment {
@@ -71,13 +101,20 @@ export interface TicketAttachment {
   fileSizeBytes: number;
   contentType: string;
   downloadUrl?: string;
-  uploadedAt: string;
+  uploadedAt?: string;
+  createdAt?: string;
+  storageKey?: string;
+  scanStatus?: string;
+  sha256Checksum?: string;
 }
 
 export interface TicketComment {
   id: number;
+  ticketId?: number;
+  authorId?: number;
   authorName: string;
-  authorRole: string;
+  authorUsername?: string;
+  authorRole?: string;
   commentText: string;
   isInternal: boolean;
   createdAt: string;
@@ -98,6 +135,7 @@ export interface TriageDetails {
   ticketNumber?: string;
   recommendedType?: TicketType;
   recommendedCategory?: string;
+  recommendedAffectedService?: string;
   category?: string;
   affectedService?: string;
   recommendedDepartmentId?: number;
@@ -194,4 +232,57 @@ export interface AuditVerificationResult {
   verifiedEntries: number;
   brokenAtId?: number;
   message: string;
+}
+
+export interface RoutingRule {
+  id: number;
+  ruleName: string;
+  categoryPattern: string;
+  keywordPattern?: string;
+  targetDepartmentId: number;
+  targetDepartmentCode: string;
+  targetDepartmentName: string;
+  priorityOrder: number;
+  active: boolean;
+}
+
+export interface BusinessCalendar {
+  id: number;
+  calendarName: string;
+  timezone: string;
+  workStartTime: string;
+  workEndTime: string;
+  workDays: string;
+  isDefault: boolean;
+}
+
+export interface SlaPolicyTarget {
+  id: number;
+  priority: TicketPriority;
+  responseTargetMinutes: number;
+  resolutionTargetMinutes: number;
+  warningThresholdPcts: string;
+  is24x7: boolean;
+}
+
+export interface NotificationRule {
+  id: number;
+  ruleName: string;
+  eventType: string;
+  channel: string;
+  recipientSpec: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface DeadLetterJob {
+  id: number;
+  jobId: string;
+  queueName: string;
+  status: string;
+  retryCount: number;
+  maxRetries: number;
+  errorMessage?: string;
+  createdAt: string;
+  updatedAt: string;
 }
