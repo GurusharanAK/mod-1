@@ -4,6 +4,58 @@
 
 ---
 
+## High-Level System Architecture
+
+```mermaid
+flowchart LR
+    subgraph Client["Browser Client (React 19 + TypeScript 6)"]
+        RP["Requester Portal"]
+        AGC["Support Agent Console"]
+        RSC["Resolver Console"]
+        ADC["Administrator Console"]
+    end
+
+    subgraph Edge["Ingress / Reverse Proxy"]
+        NGX["Nginx 1.27 / Vite Dev Proxy"]
+    end
+
+    subgraph App["Spring Boot 3.3.4 API & Workers (Java 21)"]
+        SEC["Security Chain\n(CSRF + RateLimit + JWT + RBAC)"]
+        API["REST & Webhook Controllers\n(/api/v1/**)"]
+        WRK["Async Workers & Schedulers\n(Triage, Assignment, SLA, AutoClose, Retry, Retention)"]
+    end
+
+    subgraph Data["Persistence & Coordination"]
+        MYSQL[("MySQL 8.0\n27 Application Tables + Flyway V1-V6")]
+        REDIS[("Redis 7 + Redisson\nQueues, Token Denylist, Rate Limits, Distributed Locks")]
+        S3[("MinIO / AWS S3\nSanitized Image Attachments")]
+    end
+
+    subgraph Ext["External Services"]
+        CLAUDE["Anthropic Claude API\n(claude-3-5-sonnet-20241022)"]
+        ASGN["External Assignment System\n(Dispatch + HMAC Callback)"]
+        JIRA["Atlassian Jira\n(REST + Webhook)"]
+        ADO["Azure DevOps\n(Work Items + Service Hook)"]
+    end
+
+    RP & AGC & RSC & ADC -->|HTTPS + Bearer JWT + XSRF-TOKEN| NGX
+    NGX -->|/api/v1/** & /actuator/health| SEC
+    SEC --> API
+    API --> MYSQL
+    API --> REDIS
+    API --> S3
+    API -.->|After-Commit Enqueue| WRK
+    WRK <--> MYSQL
+    WRK <--> REDIS
+    WRK --> S3
+    WRK -->|HTTPS JSON| CLAUDE
+    WRK <-->|REST + HMAC Webhook| ASGN
+    API & WRK <-->|REST + Webhook| JIRA
+    API & WRK <-->|REST + Webhook| ADO
+```
+
+---
+
 ## 1. Modular Package & Console Architecture
 
 ### 1.1 Backend Domain Packages (`com.org.dos.support`)
