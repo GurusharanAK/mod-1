@@ -1308,79 +1308,93 @@ export const AdminConsole: React.FC = () => {
             </div>
           </div>
 
-          <div className="card table-scroll">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Ticket #</th>
-                  <th scope="col">Title</th>
-                  <th scope="col">Dept / Team</th>
-                  <th scope="col">Priority</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Ownership</th>
-                  <th scope="col">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {adminTickets.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-1500)' }}>
-                      No tickets match the current filters.
-                    </td>
+          <div className="card" style={{ padding: 'var(--space-1500)' }}>
+            <div className="table-scroll" style={{ overflowX: 'auto' }}>
+              <table
+                className="data-table"
+                style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--fs-850)' }}
+              >
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--border-subtle)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Ticket #</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Title</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Dept / Team</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Priority</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Status</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Ownership</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Actions</th>
                   </tr>
-                ) : (
-                  adminTickets.map(ticket => {
-                    const ownedByYou = isTicketOwnedByAdmin(ticket);
-                    const acceptable = isTicketAcceptableForAdmin(ticket);
-                    return (
-                      <tr key={ticket.id}>
-                        <td style={{ fontWeight: 700, color: 'var(--primary)', whiteSpace: 'nowrap' }}>{ticket.ticketNumber}</td>
-                        <td style={{ maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ticket.title}</td>
-                        <td>{ticket.assignedTeam || '-'}</td>
-                        <td>
-                          <span className={`badge badge-${ticket.priority?.toLowerCase() || 'p3'}`}>{ticket.priority || 'P3'}</span>
-                        </td>
-                        <td>
-                          <span className="badge badge-secondary">{ticket.status}</span>
-                        </td>
-                        <td>
-                          {ownedByYou ? (
-                            <span className="badge badge-success">Owned by You</span>
-                          ) : ticket.assignedUserName ? (
-                            <span className="badge badge-info">Assigned: {ticket.assignedUserName}</span>
-                          ) : (
-                            <span className="badge badge-warning">Unassigned</span>
-                          )}
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 'var(--space-400)', flexWrap: 'wrap' }}>
-                            {acceptable && (
+                </thead>
+                <tbody>
+                  {adminTickets.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-1500)' }}>
+                        No tickets match the current filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    adminTickets.map(ticket => {
+                      const ownedByYou = isTicketOwnedByAdmin(ticket);
+                      const acceptable = isTicketAcceptableForAdmin(ticket);
+                      return (
+                        <tr key={ticket.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                          <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', fontWeight: 700, color: 'var(--primary)', whiteSpace: 'nowrap' }}>
+                            {ticket.ticketNumber}
+                          </td>
+                          <td
+                            title={ticket.title}
+                            style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', minWidth: 200, maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                          >
+                            {ticket.title}
+                          </td>
+                          <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                            {ticket.assignedTeam || '-'}
+                          </td>
+                          <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                            <span className={`badge badge-${ticket.priority?.toLowerCase() || 'p3'}`}>{ticket.priority || 'P3'}</span>
+                          </td>
+                          <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                            <span className="badge badge-secondary">{ticket.status}</span>
+                          </td>
+                          <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                            {ownedByYou ? (
+                              <span className="badge badge-success">Owned by You</span>
+                            ) : ticket.assignedUserName ? (
+                              <span className="badge badge-info">Assigned: {ticket.assignedUserName}</span>
+                            ) : (
+                              <span className="badge badge-warning">Unassigned</span>
+                            )}
+                          </td>
+                          <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'nowrap' }}>
+                              {acceptable && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdminAcceptTicket(ticket)}
+                                  disabled={acceptingTicketId === ticket.id}
+                                  className="btn btn-primary btn-sm"
+                                  style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-250)' }}
+                                >
+                                  <UserCheck size={13} aria-hidden="true" /> Accept Ticket
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => handleAdminAcceptTicket(ticket)}
-                                disabled={acceptingTicketId === ticket.id}
-                                className="btn btn-primary btn-sm"
+                                onClick={() => handleOpenAdminTicketModal(ticket)}
+                                className="btn btn-secondary btn-sm"
                                 style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-250)' }}
                               >
-                                <UserCheck size={13} aria-hidden="true" /> Accept Ticket
+                                <Eye size={13} aria-hidden="true" /> View / Manage
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleOpenAdminTicketModal(ticket)}
-                              className="btn btn-secondary btn-sm"
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-250)' }}
-                            >
-                              <Eye size={13} aria-hidden="true" /> View / Manage
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
