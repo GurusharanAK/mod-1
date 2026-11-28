@@ -92,11 +92,11 @@ erDiagram
 - **Atomic Account Lockout:** Failed logins execute atomic SQL `UserRepository.incrementFailedLoginAttempts`. Reaching `auth.max-failed-attempts` (default `5`) sets `lockout_until = now + 15m` (`auth.lockout-minutes`), logs `ACCOUNT_LOCKED` (`REQUIRES_NEW`), and rejects requests with `403 ACCOUNT_LOCKED` until expiry.
 
 ### 3.3 Attachment Security Pipeline (`FileContentValidator`, `DefaultMalwareScanner`, `S3StorageService`)
-1. **Count & Size Enforcement:** Enforces `attachment.max-count` (default `5`) and `attachment.max-size-bytes` (default `10,485,760` bytes / 10 MB) dynamically from `DynamicConfigService` alongside Spring multipart limits (`10MB` file / `50MB` request) and Nginx `client_max_body_size 50M`.
+1. **Count & Size Enforcement:** `FileContentValidator` queries `DynamicConfigService` keys `attachments.max-files` and `attachments.max-size-bytes` (falling back to `dos.attachments.max-files` = `5` and `dos.attachments.max-size-bytes` = `10485760` bytes / 10 MB) alongside Spring multipart limits (`10MB` file / `50MB` request) and Nginx `client_max_body_size 50M`. *(Note: `V2__seed_initial_data.sql` and `DataSeeder` seed singular `attachment.max-count` and `attachment.max-size-bytes`.)*
 2. **Pure Magic-Byte Detection:** Inspects raw byte streams via `org.apache.tika.Tika#detect(InputStream)` without filename hints, allowing **only** `image/png`, `image/jpeg`, `image/gif`, and `image/webp`. Polyglot or spoofed extensions throw `400 INVALID_FILE_TYPE`.
 3. **EXIF / Metadata Stripping (`sanitizeBytes`):**
    - `image/png`: Strips `eXIf`, `tEXt`, `zTXt`, and `iTXt` chunks and re-encodes via `ImageIO`.
-   - `image/jpeg`: Re-encodes pixel data cleanly via `ImageIO`, stripping APP1 EXIF/GPS/XMP segments.
+   - `image/jpeg`: Strips `APP1` (EXIF/XMP), `APP2` (ICC/FPXR), `APP13` (IPTC), and `COM` (`0xFE`) segments via `stripJpegAppSegments`, then re-encodes via `ImageIO` (falling back to segment-stripped bytes).
    - `image/webp`: Parses the RIFF container and removes `EXIF` and `XMP ` chunks while recomputing the RIFF payload length header.
 4. **Malware Scanning (`DefaultMalwareScanner`):** Scans sanitized bytes for EICAR signatures and optionally streams bytes over TCP (`zINSTREAM\0`) to a ClamAV daemon (`dos.attachments.malware-scan.clamav-enabled=true`). Non-`CLEAN` files are rejected (`400 MALWARE_DETECTED`) and never served by `AttachmentService.validateAttachmentAccess`.
 5. **Object Storage & Compensation Cleanup (`AttachmentService`, `S3StorageService`):** Computes SHA-256 checksums, stores objects with path-style addressing (`dos-attachments` bucket), supports time-limited S3 presigned URLs (`presigned-url-expiration-seconds: 900`), and deletes already-uploaded S3 keys if a multi-file upload batch fails mid-transaction.
@@ -128,11 +128,11 @@ Before starting with `SPRING_PROFILES_ACTIVE=prod`, verify every item below (`Do
 
 ### 4.3 Observability & Health Monitoring (`NFR-09`)
 - **Container Liveness/Readiness:** `GET /actuator/health` (`permitAll()`, proxied by Nginx at `= /actuator/health`).
-- **Custom Micrometer Metrics (`SupportMetricsService`):**
-  - `dos.tickets.submitted` (counter)
-  - `dos.ai.triage.duration` / `dos.ai.triage.total` (tagged by outcome `AUTO_APPLIED`, `MANUAL_TRIAGE`, `FAILED`)
-  - `dos.sla.events` (tagged by `WARNING` / `BREACH` and target type)
-  - `dos.integrations.failures` (counter by `systemType`)
-  - `dos.queue.redis_outage` (gauge `0`/`1`)
-  - `dos.auth.lockouts` & `dos.auth.denylist.redis_fallback` (security counters)
+- **Custom Micrometer Metrics (`SupportMetricsService` & `RedisTokenDenylistService`):**
+  - `dos.tickets.submitted` (counter, tag `submission_type`)
+  - `dos.ai.triage.duration` (timer, tag `outcome`) & `dos.ai.triage.outcome` (counter, tag `result`)
+  - `dos.sla.warnings` & `dos.sla.breaches` (counters, tags `priority`, `target_type`)
+  - `dos.integrations.failures` (counter, tag `system`)
+  - `dos.queue.redis.outage` (gauge `0`/`1`) & `dos.queue.dead_letter.count` (gauge)
+  - `dos.auth.lockouts` (counter) & `dos.auth.denylist.redis_fallback` (counter, tag `operation`)
   - **Prometheus & Actuator Scrape Endpoint (`NFR-09`):** `prod` exposes `management.endpoints.web.exposure.include: health,metrics,prometheus` (`show-details: never`), with `/actuator/**` beyond `/actuator/health` protected behind `ROLE_ADMINISTRATOR` in `SecurityConfig`.

@@ -43,7 +43,7 @@ flowchart LR
     subgraph App["Spring Boot 3.3.4 API & Workers (Java 21)"]
         SEC["Security Chain\n(CSRF + RateLimit + JWT + RBAC)"]
         API["REST & Webhook Controllers\n(/api/v1/**)"]
-        WRK["Async Workers & Schedulers\n(Triage, Assignment, SLA, AutoClose, Retry, Retention)"]
+        WRK["Async Workers & Schedulers\n(Triage, Assignment, Notification, SLA, AutoClose, Retry, Retention)"]
     end
 
     subgraph Data["Persistence & Coordination"]
@@ -128,7 +128,7 @@ For rapid local development and UI walkthroughs without external MySQL, Redis, o
    ```bash
    cp .env.example .env
    ```
-   > **Important:** `docker-compose.yml` enforces `:?` fail-fast checks on `MYSQL_ROOT_PASSWORD`, `MYSQL_USER`, `MYSQL_PASSWORD`, `REDIS_PASSWORD`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `JWT_SECRET` (Base64-encoded >= 256-bit secret, e.g. `openssl rand -base64 32`, distinct from the dev default), and `ASSIGNMENT_WEBHOOK_SECRET`. Be sure to add `REDIS_PASSWORD=<your_redis_password>` to `.env` alongside the template keys in `.env.example`. For plain HTTP local testing on `http://localhost`, keep `COOKIE_SECURE=false`; in `prod` profile demo accounts are disabled (`SEC-02`), so set `BOOTSTRAP_ADMIN_ENABLED=true`, `BOOTSTRAP_ADMIN_USERNAME`, and `BOOTSTRAP_ADMIN_PASSWORD` if bootstrapping an initial administrator on an empty database.
+   > **Important:** `docker-compose.yml` enforces `:?` fail-fast checks on `MYSQL_ROOT_PASSWORD`, `MYSQL_USER`, `MYSQL_PASSWORD`, `REDIS_PASSWORD`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `JWT_SECRET` (Base64-encoded >= 256-bit secret, e.g. `openssl rand -base64 32`, distinct from the dev default), and `ASSIGNMENT_WEBHOOK_SECRET`. For plain HTTP local testing on `http://localhost`, keep `COOKIE_SECURE=false`; in `prod` profile demo accounts are disabled (`SEC-02`), so set `BOOTSTRAP_ADMIN_ENABLED=true`, `BOOTSTRAP_ADMIN_USERNAME`, and `BOOTSTRAP_ADMIN_PASSWORD` if bootstrapping an initial administrator on an empty database.
 2. Build and launch the stack:
    ```bash
    docker compose up -d --build
@@ -200,7 +200,7 @@ Extracted directly from `backend/src/main/resources/application.yml`, `.env.exam
 | `S3_SECRET_KEY` | `dos.storage.s3.secret-key` | `minioadmin` | S3 secret access key (also MinIO root password in Docker Compose). |
 | `S3_BUCKET` | `dos.storage.s3.bucket` | `dos-attachments` | Target bucket name (auto-created by `S3StorageService` on startup if missing). |
 | `ANTHROPIC_API_KEY` / `AI_API_KEY` / `DOS_AI_API_KEY` | `dos.ai.api-key` | `""` | Anthropic Claude API key (`prod` requires a valid key; non-`prod` falls back to `LocalFallbackTriageClient` if blank). |
-| `INTEGRATION_CONFLICT_STRATEGY` | `dos.integrations.conflict-strategy` | `MODULE_01_WINS` | Inbound Jira/ADO status conflict resolution (`MODULE_01_WINS`, `EXTERNAL_WINS`, `MOST_RECENT_WINS`). |
+| `INTEGRATION_CONFLICT_STRATEGY` | `dos.integrations.conflict-strategy` | `MODULE_01_WINS` | Inbound Jira/ADO status conflict resolution (`MODULE_01_WINS`, `EXTERNAL_WINS`, `LATEST_WINS`; runtime-overridable via `integrations.conflict.strategy`). |
 | `ASSIGNMENT_BASE_URL` | `dos.integrations.assignment.base-url` | `http://localhost:8089/assignment` | Outbound Assignment System REST base URL. |
 | `ASSIGNMENT_MOCK_ENABLED` | `dos.integrations.assignment.mock-enabled` | `true` (`false` in `prod`) | Uses deterministic local mock assignment adapter in non-`prod`. |
 | `ASSIGNMENT_API_TOKEN` | `dos.integrations.assignment.api-token` | `""` | Bearer token for outbound Assignment System requests. |

@@ -109,7 +109,7 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 |---|---|---|---|---|
 | `GET` | `/api/v1/triage/manual-queue` | `AGT`, `ADM` | `Pageable` (`page`, `size=20`) | `200 OK` `Page<TicketResponse>` |
 | `GET` | `/api/v1/triage/{id}` | `AGT`, `RES`, `ADM` | Path `id: Long` (`ticketId`) | `200 OK` `TriageDetailsResponse` |
-| `POST` | `/api/v1/triage/{id}/override` | `AGT`, `ADM` | `ManualTriageOverrideRequest { departmentId, priority, category?, affectedService?, overrideReason }` | `200 OK` `TicketResponse` |
+| `POST` | `/api/v1/triage/{id}/override` | `AGT`, `ADM` | `ManualTriageOverrideRequest { departmentId, priority, category?, affectedService?, overrideReason, submissionType? }` (`TicketType`) | `200 OK` `TicketResponse` |
 | `POST` | `/api/v1/triage/{id}/confirm` | `AGT`, `ADM` | Path `id: Long` (`ticketId`) | `200 OK` `TicketResponse` |
 | `GET` | `/api/v1/triage/departments` | `AGT`, `RES`, `ADM` | — | `200 OK` `List<Department>` |
 
@@ -132,7 +132,7 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 | `POST` | `/api/v1/integrations/jira/{ticketId}/create` | `AGT`, `RES`, `ADM` | `CreateJiraIssueRequest { projectKey, issueType, summary }` | `200 OK` `JiraIssueResponse { externalId, externalKey, externalUrl, status }` |
 | `POST` | `/api/v1/integrations/jira/{ticketId}/link` | `AGT`, `RES`, `ADM` | `LinkJiraIssueRequest { externalKey, externalUrl? }` | `200 OK` `JiraIssueResponse` |
 | `POST` | `/api/v1/integrations/jira/{ticketId}/sync` | `AGT`, `RES`, `ADM` | Path `ticketId: Long` | `204 No Content` |
-| `POST` | `/api/v1/integrations/jira/webhook` | Shared Secret / HMAC (`X-Webhook-Secret` or `X-Hub-Signature-256`) | Optional `Idempotency-Key`; JSON body (`issue.key`, `issue.fields.status.name` or flat `externalKey`/`status`) | `200 OK` `{ status: "synced" \| "duplicate_ignored" \| "unlinked_ignored" \| "conflict_skipped" }` |
+| `POST` | `/api/v1/integrations/jira/webhook` | Shared Secret / HMAC (`X-Webhook-Secret` or `X-Hub-Signature-256`) | Optional `Idempotency-Key`; JSON body (`issueKey` or `issue.key`, top-level `status`, optional `updatedAt`) | `200 OK` `{ status: "processed", applied: true\|false, ticketNumber }` \| `{ status: "duplicate_ignored" }` (`404 RESOURCE_NOT_FOUND` if unlinked) |
 
 ### 2.11 `AdoIntegrationController` & `AdoWebhookController` (`/api/v1/integrations/ado`)
 | Method | Path | Access / Security | Request Body / Headers | Response |
@@ -140,7 +140,7 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 | `POST` | `/api/v1/integrations/ado/{ticketId}/create` | `AGT`, `RES`, `ADM` | `CreateAdoWorkItemRequest { project, workItemType, title }` | `200 OK` `AdoWorkItemResponse { externalId, externalKey, externalUrl, state }` |
 | `POST` | `/api/v1/integrations/ado/{ticketId}/link` | `AGT`, `RES`, `ADM` | `LinkAdoWorkItemRequest { externalKey, externalUrl? }` | `200 OK` `AdoWorkItemResponse` |
 | `POST` | `/api/v1/integrations/ado/{ticketId}/sync` | `AGT`, `RES`, `ADM` | Path `ticketId: Long` | `204 No Content` |
-| `POST` | `/api/v1/integrations/ado/webhook` | Shared Secret / HMAC (`X-Webhook-Secret` or `X-Hub-Signature-256`) | Optional `Idempotency-Key`; Azure DevOps Service Hook JSON (`resource.id`, `resource.fields['System.State']` or flat `externalKey`/`state`) | `200 OK` `{ status: "synced" \| "duplicate_ignored" \| "unlinked_ignored" \| "conflict_skipped" }` |
+| `POST` | `/api/v1/integrations/ado/webhook` | Shared Secret / HMAC (`X-Webhook-Secret` or `X-Hub-Signature-256`) | Optional `Idempotency-Key`; Azure DevOps JSON (`workItemId` / `externalKey` / `resource.id` / `resource.workItemId`, `status` / `state` / `resource.fields['System.State']`, optional `updatedAt` / `resource.revisedDate`) | `200 OK` `{ status: "processed", applied: true\|false, ticketNumber }` \| `{ status: "duplicate_ignored" }` (`404 RESOURCE_NOT_FOUND` if unlinked) |
 
 ### 2.12 `FailedIntegrationController` (`/api/v1/integrations/failed`)
 | Method | Path | Required Roles | Params | Response |
@@ -162,7 +162,7 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 | `DELETE` | `/api/v1/admin/routing-rules/{id}` | Path `id: Long` | `204 No Content` |
 | `GET` | `/api/v1/admin/sla-policies` | — | `200 OK` `List<SlaPolicyResponse>` |
 | `POST` | `/api/v1/admin/sla-policies` | `CreateSlaPolicyRequest { policyName, description?, calendarId, isDefault?, isActive?, departmentId?, submissionType?, priorityOrder? }` | `201 Created` `SlaPolicyResponse` |
-| `PUT` | `/api/v1/admin/sla-policies/{id}` | `UpdateSlaPolicyRequest { description?, isActive?, isDefault? }` | `200 OK` `SlaPolicyResponse` |
+| `PUT` | `/api/v1/admin/sla-policies/{id}` | `UpdateSlaPolicyRequest { policyName, description?, calendarId?, isDefault?, isActive? }` | `200 OK` `SlaPolicyResponse` |
 | `PUT` | `/api/v1/admin/sla-policies/{id}/targets` | `List<SlaPolicyTargetRequest { priority, responseTargetMinutes, resolutionTargetMinutes, warningThresholdPcts?, is24x7? }>` | `200 OK` `List<SlaPolicyTargetResponse>` |
 | `GET` | `/api/v1/admin/calendars` | — | `200 OK` `List<BusinessCalendarResponse>` |
 | `POST` | `/api/v1/admin/calendars` | `BusinessCalendarRequest { calendarName, timezone, workStartTime, workEndTime, workDays, isDefault? }` | `201 Created` `BusinessCalendarResponse` |

@@ -22,7 +22,7 @@ flowchart LR
     subgraph App["Spring Boot 3.3.4 API & Workers (Java 21)"]
         SEC["Security Chain\n(CSRF + RateLimit + JWT + RBAC)"]
         API["REST & Webhook Controllers\n(/api/v1/**)"]
-        WRK["Async Workers & Schedulers\n(Triage, Assignment, SLA, AutoClose, Retry, Retention)"]
+        WRK["Async Workers & Schedulers\n(Triage, Assignment, Notification, SLA, AutoClose, Retry, Retention)"]
     end
 
     subgraph Data["Persistence & Coordination"]
@@ -64,16 +64,16 @@ The Spring Boot 3.3.4 monolith is structured as domain-aligned vertical modules 
 | Package | Responsibility & Key Classes |
 |---|---|
 | `auth` | Stateless JWT issuing & `kid` key rotation (`JwtTokenProvider`), dual-layer Redis + in-memory revocation (`RedisTokenDenylistService`), filter chain (`SecurityConfig`, `JwtAuthFilter`, `CsrfOriginValidationFilter`, `LoginRateLimitFilter`), refresh-token rotation & lockouts (`AuthService`), `AuthController`, `DevLoginController`. |
-| `ticket` | Core `Ticket`, `TicketComment`, `TicketStatusHistory`, and `TicketNumberSequence` entities; UTC date sequence generator (`TicketNumberGenerator`); dynamic JPA Specifications (`TicketSpecifications`); IDOR-guarded `TicketService` & `TicketCommentService`; 14-enum-value lifecycle state machine (`TicketStateMachineService`). |
+| `ticket` | Core `Ticket`, `TicketComment`, `TicketStatusHistory`, and `TicketNumberSequence` entities; UTC date sequence generator (`TicketNumberGenerator`, with `PROPAGATION_REQUIRES_NEW` sequence isolation); dynamic JPA Specifications (`TicketSpecifications`); IDOR-guarded `TicketService` & `TicketCommentService`; 14-enum-value lifecycle state machine (`TicketStateMachineService`); 5-business-day auto-close & 72h `PENDING_REQUESTER` timeout scheduler (`ticket.scheduler.AutoCloseScheduler`). |
 | `attachment` | Magic-byte inspection via Apache Tika & EXIF/XMP chunk stripping (`FileContentValidator`), EICAR + optional ClamAV TCP `INSTREAM` scanning (`DefaultMalwareScanner`), `LocalStorageService` & MinIO/AWS `S3StorageService` (with presigned URL support and compensation cleanup on failed uploads), `AttachmentService`. |
 | `triage` | Three-phase non-blocking AI pipeline (`TriageService`), prompt boundary isolation & PII/secret redaction (`PromptSanitizer`), strict RFC 8259 output schema validator (`TriageOutputValidator`), `ClaudeTriageClient` + non-prod `LocalFallbackTriageClient`, `TriageQueueWorker`, `ManualTriageController`. |
-| `sla` | Business-hours & holiday deadline math (`SlaDeadlineCalculator`), policy target resolution, `PENDING_REQUESTER` pause/resume shifting, idempotent `50%/75%/90%` warning & breach emission (`SlaCalculationService`), `SlaEvaluationScheduler`, 5-business-day `AutoCloseScheduler`. |
+| `sla` | Business-hours & holiday deadline math (`SlaDeadlineCalculator`), policy target resolution, `PENDING_REQUESTER` pause/resume shifting, idempotent `50%/75%/90%` warning & breach emission (`SlaCalculationService`), `sla.scheduler.SlaEvaluationScheduler`. |
 | `integration` | External Assignment dispatch, explicit Resolver/Admin ownership acceptance (`acceptTicket`), reassignment & escalation (`AssignmentService`, `AssignmentDispatchWorker`, `AssignmentWebhookSecurityService`); Jira (`JiraService`, `HttpJiraClient`, `JiraWebhookController`); Azure DevOps (`AdoService`, `HttpAzureDevOpsClient`, `AdoWebhookController`); conflict resolution (`IntegrationConflictResolver`); Phase 2 Git stub (`GitIntegrationClient`); DLQ exponential retry (`IntegrationRetryService`). |
 | `notification` | Event-driven rule matching (`NotificationRule`, `NotificationDelivery`), `EmailNotificationChannel`, `WebhookNotificationChannel`, `NotificationService`, durable async `NotificationDispatchWorker`. |
 | `queue` | MySQL-durable Redis queue (`JobQueueService`, `JobQueueBackup`), post-commit Redis push (`TransactionSynchronization.afterCommit`), atomic worker leases, 15s heartbeats, and `DEAD_LETTER` replay. |
 | `audit` | Append-only tamper-evident ledger (`AuditLog`), singleton pessimistic serializer (`AuditChainLock`), canonical sorted-key JSON & SHA-256 chain computation (`AuditHashChainService`), chunked chain verifier (`AuditService`). |
 | `admin` | Runtime parameter management with Redis cache eviction (`DynamicConfigService`, `AdminConfigService`), department/routing/calendar/SLA/notification/DLQ APIs (`AdminConfigController`), session revocation (`AdminUserController`). |
-| `retention` | Scheduled attachment purge on expired `CLOSED` tickets (`DataRetentionScheduler`). |
+| `retention` | Scheduled attachment purge (`retention.attachment-days`) and decoupled closed-ticket requester PII anonymization (`retention.closed-ticket-days`, `RETENTION_PII_ANONYMIZED`) on expired `CLOSED` tickets with per-ticket `PROPAGATION_REQUIRES_NEW` isolation (`DataRetentionScheduler`). |
 | `common` | Seeded baseline data (`DataSeeder`), Redisson wrapper (`DistributedLockService`), 6-thread `SchedulingConfig`, Micrometer Prometheus counters/timers (`SupportMetricsService`), Logback PII/secret scrubber (`SanitizingMessageConverter`), `GlobalExceptionHandler`. |
 
 ### 1.2 Frontend Console Architecture (`frontend/src`)
@@ -160,7 +160,7 @@ stateDiagram-v2
 
 ### 2.2 Transition & Role Permission Matrix (`TicketStateMachineService.java`)
 
-Role permissions are evaluated **before** the state-matrix check (`validateRolePermissions`, `TicketStateMachineService.java:148, 405-489`). Multi-role users holding `ROLE_REQUESTER` retain requester rights on their own submitted tickets (`L416-419`).
+Role permissions are evaluated **before** the state-matrix check (`validateRolePermissions`, `TicketStateMachineService.java:148, 405-494`). Multi-role users holding `ROLE_REQUESTER` retain requester rights on their own submitted tickets (`L416-419`).
 
 | From Status | Permitted Target Statuses | Authorized Actors | Preconditions & Side Effects |
 |---|---|---|---|
@@ -224,7 +224,7 @@ flowchart TD
 ```
 
 1. **Prompt Boundary & Redaction (`PromptSanitizer.java`):** System instructions, allowed department codes, active routing rules, and P1–P4 definitions are placed in the trusted `system` prompt. Untrusted ticket fields (`title`, `description`, `requesterDepartment`, `category`, `affectedService`) have `</?untrusted_user_text>` breakout attempts escaped, ASCII control characters stripped, and sensitive patterns (`sk-ant-*`, `AKIA*`, `ghp_*`, `eyJ*` JWTs, `password/secret/token=...`, emails, SSNs, 13–16 digit payment cards, phone numbers) redacted before wrapping inside `<untrusted_user_text>...</untrusted_user_text>`.
-2. **Non-Transactional LLM Execution (`TriageService.java:180-198`):** Database transactions are split into `prepareTriage` and `completeTriage` around the external HTTP call so HikariCP connections are never held during network I/O.
+2. **Non-Transactional LLM Execution (`TriageService.java:163-198`):** Database transactions are split into `prepareTriage` and `completeTriage` around the external HTTP call so HikariCP connections are never held during network I/O.
 3. **Strict Output Validation (`TriageOutputValidator.java`):** Rejects non-JSON text, unknown departments, out-of-scale priorities (zero coercive defaults), or confidence values outside `[0.0, 1.0]`.
 4. **Human Override Auditability (`FR-10`):** When a Support Agent overrides AI recommendations via `POST /api/v1/triage/{id}/override`, `TriageService.overrideTriage` writes field-level `TicketAiOverride` records (`fieldName`, `originalValue`, `newValue`, `overrideReason`, `overriddenBy`) and logs `MANUAL_TRIAGE_OVERRIDE` in `audit_log`.
 
