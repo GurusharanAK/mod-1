@@ -185,4 +185,213 @@ describe('AdminConsole Component', () => {
       expect(holSpy).toHaveBeenCalledWith(2);
     });
   });
+
+  it('allows admin to view Members tab, add a member with temporary password banner, and edit member roles', async () => {
+    const existingAdminMember = {
+      id: 999,
+      username: 'admin',
+      fullName: 'Admin Dave',
+      email: 'admin@dos.local',
+      employeeId: 'EMP-999',
+      department: 'IT Operations',
+      roles: ['ROLE_ADMINISTRATOR'],
+      active: true,
+      locked: false,
+      createdAt: '2026-11-25T07:00:00Z',
+    } as any;
+
+    const existingMember = {
+      id: 102,
+      username: 'alice',
+      fullName: 'Alice Requester',
+      email: 'alice@dos.local',
+      employeeId: 'EMP-102',
+      department: 'Engineering',
+      roles: ['ROLE_REQUESTER'],
+      active: true,
+      locked: false,
+      createdAt: '2026-11-25T07:00:00Z',
+    } as any;
+
+    const createdMember = {
+      id: 105,
+      username: 'jordan.taylor',
+      fullName: 'Jordan Taylor',
+      email: 'jordan@dos.local',
+      employeeId: 'EMP-A1B2C3D4',
+      department: 'Engineering',
+      roles: ['ROLE_REQUESTER', 'ROLE_RESOLVER'],
+      active: true,
+      locked: false,
+      createdAt: '2026-12-04T10:00:00Z',
+    } as any;
+
+    const updatedAlice = {
+      ...existingMember,
+      roles: ['ROLE_REQUESTER', 'ROLE_SUPPORT_AGENT'],
+    };
+
+    vi.spyOn(api, 'getDepartments').mockResolvedValue([
+      { id: 10, code: 'ENG', name: 'Engineering', description: 'Eng', isActive: true },
+    ]);
+    vi.spyOn(api, 'getAdminMembers')
+      .mockResolvedValueOnce([existingAdminMember, existingMember])
+      .mockResolvedValue([existingAdminMember, existingMember, createdMember]);
+    const createSpy = vi.spyOn(api, 'createAdminMember').mockResolvedValue({
+      member: createdMember,
+      temporaryPassword: 'Temp#Pass9876!',
+    });
+    const updateRolesSpy = vi.spyOn(api, 'updateAdminMemberRoles').mockResolvedValue(updatedAlice);
+
+    render(<AdminConsole />);
+    await screen.findAllByRole('columnheader');
+
+    // Switch to Members tab
+    fireEvent.click(screen.getByRole('button', { name: /^members$/i }));
+    expect(await screen.findByText('Alice Requester')).toBeInTheDocument();
+    expect(screen.getByText('alice@dos.local')).toBeInTheDocument();
+
+    // Add Member workflow
+    fireEvent.click(screen.getByRole('button', { name: /add member/i }));
+    const addDialog = await screen.findByRole('dialog');
+    expect(addDialog).toHaveTextContent(/add organization member/i);
+
+    fireEvent.change(screen.getByLabelText(/full name \*/i), { target: { value: 'Jordan Taylor' } });
+    fireEvent.change(screen.getByLabelText(/email address \*/i), { target: { value: 'jordan@dos.local' } });
+    fireEvent.change(screen.getByLabelText(/department \(optional\)/i), { target: { value: 'Engineering' } });
+    fireEvent.click(screen.getByLabelText('Resolver'));
+    fireEvent.click(screen.getByRole('button', { name: /create member/i }));
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith({
+        name: 'Jordan Taylor',
+        email: 'jordan@dos.local',
+        roles: ['ROLE_REQUESTER', 'ROLE_RESOLVER'],
+        department: 'Engineering',
+      });
+    });
+
+    const tempPwdBanner = await screen.findByRole('status');
+    expect(tempPwdBanner).toHaveTextContent('jordan@dos.local');
+    expect(tempPwdBanner).toHaveTextContent('Temp#Pass9876!');
+    expect(await screen.findByText('Jordan Taylor')).toBeInTheDocument();
+
+    // Verify self-lockout guard disables Administrator checkbox when editing own account
+    const editButtons = screen.getAllByRole('button', { name: /edit roles/i });
+    fireEvent.click(editButtons[0]); // Admin Dave
+    await screen.findByRole('dialog');
+    expect(screen.getByLabelText('Administrator')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+
+    // Edit Alice's roles
+    const updatedEditButtons = screen.getAllByRole('button', { name: /edit roles/i });
+    fireEvent.click(updatedEditButtons[1]); // Alice Requester
+    const editDialog = await screen.findByRole('dialog');
+    expect(editDialog).toHaveTextContent('Alice Requester');
+
+    fireEvent.click(screen.getByLabelText('Support Agent'));
+    fireEvent.click(screen.getByRole('button', { name: /save roles/i }));
+
+    await waitFor(() => {
+      expect(updateRolesSpy).toHaveBeenCalledWith(102, ['ROLE_REQUESTER', 'ROLE_SUPPORT_AGENT']);
+    });
+
+    const roleUpdateBanner = await screen.findByRole('status');
+    expect(roleUpdateBanner).toHaveTextContent(/roles updated for alice requester/i);
+    expect(roleUpdateBanner).toHaveTextContent(/active sessions.*revoked/i);
+  });
+
+  it('renders AI SLA Policy Document upload/version table and allows provider selection in configs', async () => {
+    vi.spyOn(api, 'getConfigs').mockResolvedValue([
+      {
+        configKey: 'ai.triage.provider',
+        configValue: 'CLAUDE',
+        valueType: 'STRING',
+        description: 'Active AI triage provider',
+        updatedBy: 'SYSTEM_SEED',
+        updatedAt: '2026-12-05T07:00:00Z',
+      } as any,
+    ]);
+    const updateConfigSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue({
+      configKey: 'ai.triage.provider',
+      configValue: 'GEMINI',
+      valueType: 'STRING',
+      description: 'Active AI triage provider',
+      updatedBy: 'admin',
+      updatedAt: '2026-12-05T07:05:00Z',
+    } as any);
+
+    const existingDoc = {
+      id: 1,
+      versionNumber: 1,
+      fileName: 'sla-policy-v1.txt',
+      contentType: 'text/plain',
+      fileSizeBytes: 120,
+      active: true,
+      uploadedBy: 'admin',
+      uploadedAt: '2026-12-05T07:00:00Z',
+      extractedCharCount: 42,
+      extractedTextPreview: 'P1: Critical production outage',
+    };
+    const uploadedDoc = {
+      id: 2,
+      versionNumber: 2,
+      fileName: 'sla-policy-v2.pdf',
+      contentType: 'application/pdf',
+      fileSizeBytes: 2400,
+      active: true,
+      uploadedBy: 'admin',
+      uploadedAt: '2026-12-05T07:10:00Z',
+      extractedCharCount: 84,
+      extractedTextPreview: 'P1: Payment gateway offline',
+    };
+
+    vi.spyOn(api, 'getSlaPolicies').mockResolvedValue([]);
+    vi.spyOn(api, 'getCalendars').mockResolvedValue([
+      { id: 1, calendarName: 'Default Cal', timezone: 'UTC', workStartTime: '09:00', workEndTime: '18:00', workDays: 'MON-FRI', isDefault: true },
+    ]);
+    vi.spyOn(api, 'getCalendarHolidays').mockResolvedValue([]);
+    vi.spyOn(api, 'getSlaPolicyDocuments')
+      .mockResolvedValueOnce([existingDoc])
+      .mockResolvedValue([uploadedDoc, { ...existingDoc, active: false }]);
+    const uploadDocSpy = vi.spyOn(api, 'uploadSlaPolicyDocument').mockResolvedValue(uploadedDoc);
+
+    render(<AdminConsole />);
+    await screen.findAllByRole('columnheader');
+
+    // Switch to SLA Policies & Calendars tab and upload SLA policy document
+    fireEvent.click(screen.getByRole('button', { name: /sla policies & calendars/i }));
+    expect(await screen.findByText(/ai sla policy document/i)).toBeInTheDocument();
+    expect(await screen.findByText('sla-policy-v1.txt')).toBeInTheDocument();
+
+    const fileInput = screen.getByLabelText(/upload sla policy document/i);
+    const pdfFile = new File(['%PDF-1.4 content'], 'sla-policy-v2.pdf', { type: 'application/pdf' });
+    fireEvent.change(fileInput, { target: { files: [pdfFile] } });
+    fireEvent.click(screen.getByRole('button', { name: /upload policy document/i }));
+
+    await waitFor(() => {
+      expect(uploadDocSpy).toHaveBeenCalledWith(pdfFile);
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent(/uploaded sla policy v2/i);
+
+    // Toggle extracted text preview
+    fireEvent.click(screen.getByRole('button', { name: /preview extracted text/i }));
+    expect(screen.getByText('P1: Payment gateway offline')).toBeInTheDocument();
+
+    // Switch to Dynamic Configurations tab and select GEMINI for ai.triage.provider
+    fireEvent.click(screen.getByRole('button', { name: /dynamic configurations/i }));
+    const editBtn = await screen.findByRole('button', { name: /edit/i });
+    fireEvent.click(editBtn);
+
+    const providerSelect = await screen.findByLabelText(/ai triage provider/i);
+    fireEvent.change(providerSelect, { target: { value: 'GEMINI' } });
+    fireEvent.change(screen.getByLabelText(/mandatory change justification/i), {
+      target: { value: 'Switch triage to Gemini' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /save & audit/i }));
+
+    await waitFor(() => {
+      expect(updateConfigSpy).toHaveBeenCalledWith('ai.triage.provider', 'GEMINI', 'Switch triage to Gemini');
+    });
+  });
 });

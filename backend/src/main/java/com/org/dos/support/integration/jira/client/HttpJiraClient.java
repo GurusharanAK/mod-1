@@ -13,6 +13,9 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -27,13 +30,22 @@ public class HttpJiraClient implements JiraClient {
     private final RestClient restClient;
     private final String baseUrl;
     private final boolean mockEnabled;
+    private final String username;
     private final String authToken;
 
     public HttpJiraClient(
             RestClient.Builder restClientBuilder,
             String baseUrl,
             boolean mockEnabled) {
-        this(restClientBuilder, baseUrl, mockEnabled, "");
+        this(restClientBuilder, baseUrl, mockEnabled, "", "");
+    }
+
+    public HttpJiraClient(
+            RestClient.Builder restClientBuilder,
+            String baseUrl,
+            boolean mockEnabled,
+            String authToken) {
+        this(restClientBuilder, baseUrl, mockEnabled, "", authToken);
     }
 
     @Autowired
@@ -41,9 +53,11 @@ public class HttpJiraClient implements JiraClient {
             RestClient.Builder restClientBuilder,
             @Value("${dos.integrations.jira.base-url:http://localhost:8088/jira}") String baseUrl,
             @Value("${dos.integrations.jira.mock-enabled:true}") boolean mockEnabled,
+            @Value("${dos.integrations.jira.username:}") String username,
             @Value("${dos.integrations.jira.auth-token:}") String authToken) {
         this.baseUrl = baseUrl;
         this.mockEnabled = mockEnabled;
+        this.username = username != null ? username.trim() : "";
         this.authToken = authToken != null ? authToken.trim() : "";
         this.restClient = restClientBuilder.baseUrl(baseUrl).build();
     }
@@ -115,11 +129,20 @@ public class HttpJiraClient implements JiraClient {
     }
 
     private void applyAuth(RestClient.RequestBodySpec req) {
-        if (!authToken.isBlank()) {
-            String header = (authToken.startsWith("Bearer ") || authToken.startsWith("Basic "))
-                    ? authToken
-                    : "Bearer " + authToken;
-            req.header(HttpHeaders.AUTHORIZATION, header);
+        if (authToken.isBlank()) {
+            return;
+        }
+        String lower = authToken.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("basic ")) {
+            req.header(HttpHeaders.AUTHORIZATION, "Basic " + authToken.substring(6).trim());
+        } else if (lower.startsWith("bearer ")) {
+            req.header(HttpHeaders.AUTHORIZATION, "Bearer " + authToken.substring(7).trim());
+        } else if (!username.isBlank()) {
+            String encoded = Base64.getEncoder()
+                    .encodeToString((username + ":" + authToken).getBytes(StandardCharsets.UTF_8));
+            req.header(HttpHeaders.AUTHORIZATION, "Basic " + encoded);
+        } else {
+            req.header(HttpHeaders.AUTHORIZATION, "Bearer " + authToken);
         }
     }
 }

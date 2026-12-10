@@ -25,6 +25,8 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
 import java.util.Map;
 
@@ -83,14 +85,15 @@ public class JiraWebhookController {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "Invalid JSON payload");
         }
 
-        String issueKey = root.path("issueKey").asText(root.path("issue").path("key").asText("")).trim();
-        String externalStatusRaw = root.path("status").asText("").trim();
-        Instant externalUpdatedAt = root.hasNonNull("updatedAt")
-                ? Instant.parse(root.path("updatedAt").asText())
-                : Instant.now();
+        String issueKey = extractIssueKey(root);
+        String externalStatusRaw = extractStatus(root);
+        Instant externalUpdatedAt = parseTimestamp(root);
 
         if (issueKey.isBlank()) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "Missing Jira issueKey in webhook payload");
+        }
+        if (externalStatusRaw.isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED, "Missing Jira status in webhook payload");
         }
 
         IntegrationLink link = linkRepository.findBySystemTypeAndExternalKey("JIRA", issueKey)
@@ -142,6 +145,74 @@ public class JiraWebhookController {
             }
         }
         throw new BusinessException(ErrorCode.INVALID_SIGNATURE, "Invalid Jira webhook signature or secret");
+    }
+
+    private String extractIssueKey(JsonNode root) {
+        String direct = root.path("issueKey").asText("").trim();
+        if (!direct.isBlank()) {
+            return direct;
+        }
+        return root.path("issue").path("key").asText("").trim();
+    }
+
+    private String extractStatus(JsonNode root) {
+        String direct = root.path("status").asText("").trim();
+        if (!direct.isBlank()) {
+            return direct;
+        }
+        String nested = root.path("issue").path("fields").path("status").path("name").asText("").trim();
+        if (!nested.isBlank()) {
+            return nested;
+        }
+        JsonNode items = root.path("changelog").path("items");
+        if (items.isArray()) {
+            for (JsonNode item : items) {
+                if ("status".equalsIgnoreCase(item.path("field").asText("").trim())) {
+                    String toStatus = item.path("toString").asText("").trim();
+                    if (!toStatus.isBlank()) {
+                        return toStatus;
+                    }
+                }
+            }
+        }
+        return "";
+    }
+
+    private Instant parseTimestamp(JsonNode root) {
+        JsonNode tsNode = root.get("timestamp");
+        if (tsNode != null && !tsNode.isNull()) {
+            if (tsNode.isNumber()) {
+                return Instant.ofEpochMilli(tsNode.asLong());
+            }
+            Instant parsed = tryParseInstant(tsNode.asText(""));
+            if (parsed != null) {
+                return parsed;
+            }
+        }
+        Instant updatedAt = tryParseInstant(root.path("updatedAt").asText(""));
+        if (updatedAt != null) {
+            return updatedAt;
+        }
+        Instant issueUpdated = tryParseInstant(root.path("issue").path("fields").path("updated").asText(""));
+        return issueUpdated != null ? issueUpdated : Instant.now();
+    }
+
+    private Instant tryParseInstant(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        try {
+            return Instant.parse(trimmed);
+        } catch (Exception ignored) {
+            // Try ISO/Jira offset timestamps such as +0000 or +05:30
+        }
+        try {
+            String normalizedOffset = trimmed.replaceFirst("([+-]\\d{2})(\\d{2})$", "$1:$2");
+            return OffsetDateTime.parse(normalizedOffset, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant();
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private TicketStatus mapExternalStatus(String raw) {

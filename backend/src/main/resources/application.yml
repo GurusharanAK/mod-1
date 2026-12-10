@@ -87,6 +87,7 @@ dos:
     jira:
       base-url: ${JIRA_BASE_URL:http://localhost:8088/jira}
       mock-enabled: ${JIRA_MOCK_ENABLED:true}
+      username: ${JIRA_USERNAME:}
       auth-token: ${JIRA_AUTH_TOKEN:}
       webhook:
         secret: ${JIRA_WEBHOOK_SECRET:}
@@ -111,7 +112,13 @@ dos:
       bucket: ${S3_BUCKET:dos-attachments}
       presigned-url-expiration-seconds: 900 # 15 minutes
   ai:
+    provider: ${DOS_AI_PROVIDER:CLAUDE}
     api-key: ${ANTHROPIC_API_KEY:${AI_API_KEY:${DOS_AI_API_KEY:}}}
+    gemini:
+      api-key: ${GEMINI_API_KEY:}
+      model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
+      base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
+      timeout-seconds: ${GEMINI_TIMEOUT_SECONDS:30}
   triage:
     ai:
       confidence-threshold: 0.75            # 75% threshold (FR-29, OQ-10)

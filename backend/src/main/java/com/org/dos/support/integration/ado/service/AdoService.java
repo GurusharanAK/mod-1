@@ -6,6 +6,7 @@ import com.org.dos.support.auth.model.User;
 import com.org.dos.support.common.error.BusinessException;
 import com.org.dos.support.common.error.ErrorCode;
 import com.org.dos.support.integration.ado.client.AzureDevOpsClient;
+import com.org.dos.support.integration.ado.client.HttpAzureDevOpsClient;
 import com.org.dos.support.integration.ado.dto.AdoWorkItemResponse;
 import com.org.dos.support.integration.ado.dto.CreateAdoWorkItemRequest;
 import com.org.dos.support.integration.model.IntegrationLink;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -128,15 +130,18 @@ public class AdoService {
             return new AdoWorkItemResponse(link.getExternalId(), link.getExternalKey(), link.getExternalUrl(), link.getSyncStatus());
         }
 
-        String trimmedKey = externalKey.trim();
-        IntegrationLink link = new IntegrationLink(ticket, "AZURE_DEVOPS", trimmedKey, trimmedKey, externalUrl);
+        String numericId = HttpAzureDevOpsClient.normalizeNumericWorkItemId(externalKey);
+        String storedKey = externalKey.trim().toUpperCase(Locale.ROOT).startsWith("ADO-")
+                ? ("ADO-" + numericId)
+                : numericId;
+        IntegrationLink link = new IntegrationLink(ticket, "AZURE_DEVOPS", numericId, storedKey, externalUrl);
         linkRepository.save(link);
 
         if (auditService != null) {
             auditService.logEvent("TICKET", ticket.getTicketNumber(), "ADO_EXISTING_LINKED",
                     actor != null ? actor.getUsername() : "SYSTEM", "USER",
                     actor != null ? actor.getRoles().toString() : null,
-                    Map.of("externalKey", trimmedKey));
+                    Map.of("externalKey", storedKey));
         }
 
         return new AdoWorkItemResponse(link.getExternalId(), link.getExternalKey(), link.getExternalUrl(), link.getSyncStatus());

@@ -1,7 +1,7 @@
 # Database Schema, Security Controls & Operations Runbook — Module 01
 
 > **Database Engine**: MySQL 8.0 (`utf8mb4_unicode_ci`, `InnoDB`, UTC timestamps)  
-> **Schema Validation**: Flyway `V1`–`V6` (`spring.jpa.hibernate.ddl-auto: validate`)
+> **Schema Validation**: Flyway `V1`–`V7` (`spring.jpa.hibernate.ddl-auto: validate`)
 
 ---
 
@@ -15,6 +15,7 @@
 | **V4** | `V4__queue_reliability_lease_and_retry.sql` | Alters `job_queue_backup` with worker lease & backoff columns (`locked_by`, `lease_expires_at`, `retry_count`, `max_retries`, `next_retry_at`) and composite recovery indexes. |
 | **V5** | `V5__schema_parity_lifecycle_and_audit_fixes.sql` | Adds `users.token_revoked_before`, `tickets.requester_phone`, `tickets.duplicate_of_ticket_number`; aligns enum/JSON columns to `VARCHAR`/`TEXT` for Hibernate 6.5 `validate` parity; adds `audit_log.event_uuid` (`uk_audit_event_uuid`) and `TIMESTAMP(6)` precision; creates `ticket_number_sequences`. |
 | **V6** | `V6__sla_breaches_notifications_and_config_extensions.sql` | Adds `ticket_ai_triage.recommended_affected_service`, `tickets.pending_requester_since`, and scoped `sla_policies` columns (`department_id`, `submission_type`, `priority_order`); creates `sla_breach_events`, `notification_rules`, and `notification_deliveries`. |
+| **V7** | `V7__sla_policy_documents_and_ai_provider.sql` | Creates `sla_policy_documents` (28th table, with `idx_sla_doc_active`) and idempotently seeds `ai.triage.provider` (`CLAUDE`) and `ai.triage.sla-doc-max-chars` (`12000`) in `system_configurations` (also mirrored in `DataSeeder.java` for H2 `local` mode). |
 
 ---
 
@@ -44,7 +45,7 @@ erDiagram
     TICKETS ||--o{ FAILED_INTEGRATIONS : "DLQ retries"
 ```
 
-### 2.2 Complete 27-Table Reference
+### 2.2 Complete 28-Table Reference
 
 | # | Table | Primary Key | Foreign Keys & Unique Constraints | Key Columns & Purpose |
 |---|---|---|---|---|
@@ -75,6 +76,7 @@ erDiagram
 | 25 | `job_queue_backup` | `id BIGINT` | `UNIQUE(job_id)` | Durable queue store: `queue_name`, `payload_json`, `status` (`PENDING`, `PROCESSING`, `COMPLETED`, `FAILED`, `DEAD_LETTER`), `locked_by`, `lease_expires_at`, `retry_count`, `max_retries`, `next_retry_at`, `error_message`. |
 | 26 | `audit_log` | `id BIGINT` | `UNIQUE uk_audit_event_uuid (event_uuid)` | Tamper-evident ledger: `entity_type`, `entity_id`, `action`, `actor_id`, `actor_type`, `actor_role`, `details`, `previous_hash`, `current_hash`, `created_at TIMESTAMP(6)`. |
 | 27 | `audit_chain_lock` | `id BIGINT` | Singleton row `id = 1` | Pessimistic write lock target (`SELECT ... FOR UPDATE`) serializing hash-chain appends across replicas. |
+| 28 | `sla_policy_documents` | `id BIGINT` | `INDEX idx_sla_doc_active (is_active, uploaded_at)` | Versioned AI SLA policy files: `version_number`, `file_name`, `content_type`, `file_size_bytes`, `checksum_sha256`, `storage_key`, `extracted_text`, `is_active`, `uploaded_by`, `uploaded_at`. |
 
 ---
 
@@ -84,7 +86,7 @@ erDiagram
 - **Multi-Key Rotation (`JwtTokenProvider`):** Configure `JWT_SECRETS=k2:<newBase64Key>,k1:<oldBase64Key>`. All newly minted tokens carry header `"kid": "k2"` signed with `k2`, while in-flight tokens signed with `k1` continue verifying seamlessly until their 15-minute expiry. Keys shorter than 256 bits (32 bytes) or matching the known development secret in `prod` cause immediate startup failure.
 - **Dual-Layer Denylist + Watermark (`RedisTokenDenylistService` & `JwtAuthFilter`):**
   - Individual logout revokes `dos:auth:denylist:{jti}` in Redis **and** mirrors the revocation into a bounded (`10,000`-entry) local `ConcurrentHashMap` fail-safe so revocations remain enforced even during a transient Redis outage (`dos.auth.denylist.redis_fallback` counter).
-  - Password changes (`POST /api/v1/auth/change-password`), refresh-token reuse detection, and admin revocations (`POST /api/v1/admin/users/{userId}/revoke-tokens`) atomically revoke all DB `refresh_tokens`, advance `users.token_revoked_before`, and publish `dos:auth:revoked-before:{userId}` in Redis + local cache. Freshly minted tokens bump `iat` past `tokenRevokedBefore` to prevent sub-second clock collision.
+  - Password changes (`POST /api/v1/auth/change-password`), refresh-token reuse detection, admin role updates (`PUT /api/v1/admin/users/{userId}/roles`), and explicit admin revocations (`POST /api/v1/admin/users/{userId}/revoke-tokens`) atomically revoke all DB `refresh_tokens`, advance `users.token_revoked_before`, and publish `dos:auth:revoked-before:{userId}` in Redis + local cache. Freshly minted tokens bump `iat` past `tokenRevokedBefore` to prevent sub-second clock collision.
 
 ### 3.2 Rate Limiting, Timing-Safe Auth & Atomic Lockouts
 - **Sliding-Window Rate Limiting (`LoginRateLimitFilter`):** Enforces 60-second Redis ZSET windows (with bounded local fallback) at `10 req/min/IP` on `/login` & `/refresh` and `5 req/min/username` on `/login`, returning `429 Too Many Requests` + `Retry-After: 60` + `AUTH_RATE_LIMITED` security audit.
@@ -105,6 +107,11 @@ erDiagram
 - **Automatic Log Scrubbing (`SanitizingMessageConverter`):** Wired into Logback (`logback-spring.xml`) to redact `Bearer <token>`, `password|passwd|secret|api_key|access_token|refresh_token=<val>`, SSNs (`\d{3}-\d{2}-\d{4}`), and 13–16 digit payment card numbers before log lines reach stdout or disk.
 - **Data Retention (`DataRetentionScheduler`):** Executes daily at `02:00` (`0 0 2 * * *`) under distributed lock `dos:locks:data-retention`, isolating each ticket in `PROPAGATION_REQUIRES_NEW`. Decouples attachment cleanup (`retention.attachment-days`, logging `RETENTION_ATTACHMENTS_PURGED`) from closed-ticket requester PII anonymization (`retention.closed-ticket-days`, redacting requester fields and logging `RETENTION_PII_ANONYMIZED`).
 
+### 3.5 Admin Governance, SLA Policy Documents & Multi-Provider AI / Integration Auth
+- **Administrator Member Controls (`AdminUserService`):** Onboarding (`POST /api/v1/admin/users`) generates a 14-character `SecureRandom` temporary password that is BCrypt-hashed before persistence, returned once in `CreateMemberResponse`, and never written to application logs or audit payloads (`USER_CREATED`). Role mutations (`PUT /api/v1/admin/users/{userId}/roles`) enforce self-lockout protection (an Administrator cannot remove their own `ROLE_ADMINISTRATOR`), write `USER_ROLES_UPDATED` audit entries, and immediately revoke all active user sessions so stale JWT role claims cannot be reused.
+- **SLA Policy Document Security (`SlaPolicyDocumentService` & `PromptSanitizer`):** Uploads validate extension and Apache Tika magic bytes for `.pdf`, `.docx`, `.txt`, and `.md` (10 MB limit), scan via `MalwareScanner`, extract clean UTF-8 text via Apache PDFBox 3.0.3 / Apache POI 5.3.0, compute SHA-256 checksums, persist binaries via `StorageService` with `TransactionSynchronization.afterCompletion(STATUS_ROLLED_BACK)` cleanup, audit `SLA_POLICY_DOC_UPLOADED` / `SLA_POLICY_DOC_ACTIVATED`, and escape `</?sla_policy_document>` closing tags before prompt injection.
+- **AI Provider & Integration Credential Hygiene (`GeminiTriageClient` & `HttpJiraClient`):** `GeminiTriageClient` transmits `GEMINI_API_KEY` exclusively in the `x-goog-api-key` HTTP header (never in URL query parameters). `HttpJiraClient` constructs `Authorization` headers deterministically from `JIRA_USERNAME` + `JIRA_AUTH_TOKEN` (`Basic Base64(username:token)`, explicit `Basic`/`Bearer` passthrough, or `Bearer` fallback) without logging secrets.
+
 ---
 
 ## 4. Production Deployment Runbook & Checklist
@@ -116,7 +123,7 @@ Before starting with `SPRING_PROFILES_ACTIVE=prod`, verify every item below (`Do
 - [ ] **`CORS_ALLOWED_ORIGINS`:** Explicit comma-separated HTTPS origin URLs (wildcard `*` is rejected in `prod` because `allowCredentials=true`).
 - [ ] **`COOKIE_SECURE=true`:** Ensure TLS termination (`https://` or `X-Forwarded-Proto: https`) is active in front of Nginx/Ingress so `Secure; HttpOnly; SameSite=Strict` cookies transmit properly.
 - [ ] **Database, Redis & S3 Credentials:** Strong `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD`, `REDIS_PASSWORD` (with `--appendonly yes`), `S3_ACCESS_KEY`, and `S3_SECRET_KEY`.
-- [ ] **`ANTHROPIC_API_KEY`:** Valid Anthropic API key (`prod` disables `LocalFallbackTriageClient` so missing keys surface immediately to `MANUAL_TRIAGE`).
+- [ ] **AI Provider Credentials (`ANTHROPIC_API_KEY` / `GEMINI_API_KEY`):** Valid API key for the configured/runtime `ai.triage.provider` (`prod` disables silent fallback so missing keys fail with `AI_TRIAGE_FAILED` and route tickets safely to `MANUAL_TRIAGE`).
 - [ ] **Initial Admin Provisioning:** Because `DataSeeder` disables demo personas outside `dev`, set `BOOTSTRAP_ADMIN_ENABLED=true`, `BOOTSTRAP_ADMIN_USERNAME`, and `BOOTSTRAP_ADMIN_PASSWORD` on first boot only, then rotate password via `POST /api/v1/auth/change-password` and set `BOOTSTRAP_ADMIN_ENABLED=false`.
 
 ### 4.2 External Webhook Endpoints to Register

@@ -19,6 +19,13 @@ public interface TriageClient {
     TriageClassificationResult classify(Ticket ticket, List<Department> allowedDepartments);
 
     /**
+     * Analyzes ticket facts with a pre-built sanitized system prompt (including active routing/SLA policy context).
+     */
+    default TriageClassificationResult classify(Ticket ticket, List<Department> allowedDepartments, String systemPrompt) {
+        return classify(ticket, allowedDepartments);
+    }
+
+    /**
      * Returns the name/version of the classification model in use.
      */
     String getModelVersion();

@@ -13,7 +13,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -33,7 +32,6 @@ import java.util.Map;
  * Traceability: FR-05, FR-06, OQ-10, OQ-11, P1 §3.2
  */
 @Component
-@Primary
 public class ClaudeTriageClient implements TriageClient {
 
     private static final Logger log = LoggerFactory.getLogger(ClaudeTriageClient.class);
@@ -90,6 +88,7 @@ public class ClaudeTriageClient implements TriageClient {
         return classify(ticket, allowedDepartments, promptSanitizer.buildSystemPrompt(allowedDepartments));
     }
 
+    @Override
     public TriageClassificationResult classify(Ticket ticket, List<Department> allowedDepartments, String systemPrompt) {
         boolean isProd = environment != null && Arrays.asList(environment.getActiveProfiles()).contains("prod");
 

@@ -1,16 +1,20 @@
 import axios, { type AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
 import { sanitizeDownloadFileName } from '../utils/fileUtils';
 import type {
+  AdminMember,
   AuditLog,
   AuditVerificationResult,
   BusinessCalendar,
   CalendarHoliday,
+  CreateMemberRequest,
+  CreateMemberResponse,
   DeadLetterJob,
   Department,
   FailedIntegration,
   NotificationRule,
   RoutingRule,
   SlaPolicy,
+  SlaPolicyDocument,
   SlaPolicyTarget,
   SystemConfig,
   TicketComment,
@@ -838,6 +842,63 @@ export class ApiService {
   async verifyAuditChain(): Promise<AuditVerificationResult> {
     const res = await this.client.post<AuditVerificationResult>('/admin/audit-logs/verify');
     return res.data;
+  }
+
+  async getAdminMembers(keyword?: string): Promise<AdminMember[]> {
+    const res = await this.client.get<AdminMember[]>('/admin/users', {
+      params: keyword ? { keyword } : undefined,
+    });
+    return res.data;
+  }
+
+  async createAdminMember(payload: CreateMemberRequest): Promise<CreateMemberResponse> {
+    const res = await this.client.post<CreateMemberResponse>('/admin/users', payload);
+    return res.data;
+  }
+
+  async updateAdminMemberRoles(userId: number, roles: string[]): Promise<AdminMember> {
+    const res = await this.client.put<AdminMember>(`/admin/users/${userId}/roles`, { roles });
+    return res.data;
+  }
+
+  async getSlaPolicyDocuments(): Promise<SlaPolicyDocument[]> {
+    const res = await this.client.get<SlaPolicyDocument[]>('/admin/sla-policy-documents');
+    return res.data;
+  }
+
+  async uploadSlaPolicyDocument(file: File): Promise<SlaPolicyDocument> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await this.client.post<SlaPolicyDocument>('/admin/sla-policy-documents', formData);
+    return res.data;
+  }
+
+  async activateSlaPolicyDocument(id: number): Promise<SlaPolicyDocument> {
+    const res = await this.client.put<SlaPolicyDocument>(`/admin/sla-policy-documents/${id}/activate`);
+    return res.data;
+  }
+
+  async downloadSlaPolicyDocument(id: number, fileName = 'sla-policy-document'): Promise<void> {
+    const res = await this.client.get(`/admin/sla-policy-documents/${id}/download`, {
+      responseType: 'blob',
+    });
+
+    const rawContentType = res.headers?.['content-type'];
+    const contentType = typeof rawContentType === 'string' ? rawContentType : 'application/octet-stream';
+    const blob = new Blob([res.data], { type: contentType });
+    const url = window.URL.createObjectURL(blob);
+
+    try {
+      const safeName = sanitizeDownloadFileName(fileName);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      window.URL.revokeObjectURL(url);
+    }
   }
 }
 

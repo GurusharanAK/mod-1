@@ -12,13 +12,13 @@ import com.org.dos.support.common.error.ErrorCode;
 import com.org.dos.support.notification.service.NotificationService;
 import com.org.dos.support.queue.service.JobQueueService;
 import com.org.dos.support.sla.service.SlaCalculationService;
+import com.org.dos.support.sla.service.SlaPolicyDocumentService;
 import com.org.dos.support.ticket.dto.TicketResponse;
 import com.org.dos.support.ticket.model.Ticket;
 import com.org.dos.support.ticket.model.TicketStatus;
 import com.org.dos.support.ticket.repository.TicketRepository;
 import com.org.dos.support.ticket.service.TicketService;
 import com.org.dos.support.ticket.statemachine.TicketStateMachineService;
-import com.org.dos.support.triage.client.ClaudeTriageClient;
 import com.org.dos.support.triage.client.TriageClient;
 import com.org.dos.support.triage.dto.ManualTriageOverrideRequest;
 import com.org.dos.support.triage.dto.TriageClassificationResult;
@@ -80,6 +80,13 @@ public class TriageService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.org.dos.support.common.metrics.SupportMetricsService metricsService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SlaPolicyDocumentService slaPolicyDocumentService;
+
+    public void setSlaPolicyDocumentService(SlaPolicyDocumentService slaPolicyDocumentService) {
+        this.slaPolicyDocumentService = slaPolicyDocumentService;
+    }
 
     @Value("${dos.triage.ai.confidence-threshold:0.75}")
     private BigDecimal confidenceThreshold = new BigDecimal("0.75");
@@ -181,8 +188,8 @@ public class TriageService {
         TriageClassificationResult result;
         String errorMessage = null;
         try {
-            if (triageClient instanceof ClaudeTriageClient claude && prep.systemPrompt() != null) {
-                result = claude.classify(prep.ticketSnapshot(), prep.allowedDepartments(), prep.systemPrompt());
+            if (prep.systemPrompt() != null) {
+                result = triageClient.classify(prep.ticketSnapshot(), prep.allowedDepartments(), prep.systemPrompt());
             } else {
                 result = triageClient.classify(prep.ticketSnapshot(), prep.allowedDepartments());
             }
@@ -195,7 +202,7 @@ public class TriageService {
 
         final TriageClassificationResult finalResult = result;
         final String finalError = errorMessage;
-        TicketAiTriage savedTriage = inTx(() -> completeTriage(ticketId, finalResult, finalError));
+        TicketAiTriage savedTriage = inTx(() -> completeTriage(ticketId, finalResult, finalError, prep.effectivePromptVersion()));
         if (metricsService != null) {
             String outcome = finalError != null
                     ? "FAILED"
@@ -212,13 +219,13 @@ public class TriageService {
         Optional<TicketAiTriage> existingTriage = triageRepository.findByTicketId(ticketId);
         if (existingTriage.isPresent()) {
             log.info("Ticket [{}] has already been triaged. Returning existing triage record.", ticket.getTicketNumber());
-            return new TriagePrepContext(existingTriage.get(), true, null, List.of(), null);
+            return new TriagePrepContext(existingTriage.get(), true, null, List.of(), null, promptVersion);
         }
 
         if (ticket.getStatus() != TicketStatus.SUBMITTED && ticket.getStatus() != TicketStatus.TRIAGE) {
             log.warn("Ticket [{}] is in status {} (not SUBMITTED/TRIAGE); skipping duplicate triage.",
                     ticket.getTicketNumber(), ticket.getStatus());
-            return new TriagePrepContext(null, true, null, List.of(), null);
+            return new TriagePrepContext(null, true, null, List.of(), null, promptVersion);
         }
 
         if (ticket.getStatus() == TicketStatus.SUBMITTED) {
@@ -230,16 +237,30 @@ public class TriageService {
                 ? routingRuleRepository.findByActiveTrueOrderByPriorityOrderAsc()
                 : List.of();
         String slaSummary = slaCalculationService.getActiveSlaSummary();
+        Optional<SlaPolicyDocumentService.ActiveSlaDocumentContext> activeSlaDoc = slaPolicyDocumentService != null
+                ? slaPolicyDocumentService.getActiveDocumentContext()
+                : Optional.empty();
+        String slaDocText = activeSlaDoc.map(SlaPolicyDocumentService.ActiveSlaDocumentContext::extractedText).orElse(null);
+        String effectivePromptVersion = activeSlaDoc
+                .map(doc -> promptVersion + "+sla-doc-v" + doc.versionNumber())
+                .orElse(promptVersion);
+        if (effectivePromptVersion.length() > 50) {
+            effectivePromptVersion = effectivePromptVersion.substring(0, 50);
+        }
         String systemPrompt = promptSanitizer != null
-                ? promptSanitizer.buildSystemPrompt(allowedDepartments, routingRules, slaSummary)
+                ? promptSanitizer.buildSystemPrompt(allowedDepartments, routingRules, slaSummary, slaDocText)
                 : null;
 
         // Touch requester inside TX before returning snapshot for non-TX LLM call
         ticket.getRequesterDepartment();
-        return new TriagePrepContext(null, false, ticket, allowedDepartments, systemPrompt);
+        return new TriagePrepContext(null, false, ticket, allowedDepartments, systemPrompt, effectivePromptVersion);
     }
 
-    private TicketAiTriage completeTriage(Long ticketId, TriageClassificationResult result, String errorMessage) {
+    private TicketAiTriage completeTriage(
+            Long ticketId,
+            TriageClassificationResult result,
+            String errorMessage,
+            String effectivePromptVersion) {
         Ticket ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
 
@@ -283,7 +304,7 @@ public class TriageService {
                 toJson(result.urgencyIndicators()),
                 toJson(result.keywords()),
                 triageClient.getModelVersion(),
-                promptVersion,
+                effectivePromptVersion != null ? effectivePromptVersion : promptVersion,
                 result.rawJson(),
                 isHighConfidence
         );
@@ -555,6 +576,7 @@ public class TriageService {
             boolean skip,
             Ticket ticketSnapshot,
             List<Department> allowedDepartments,
-            String systemPrompt
+            String systemPrompt,
+            String effectivePromptVersion
     ) {}
 }

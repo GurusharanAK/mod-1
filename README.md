@@ -2,7 +2,7 @@
 
 > **Module**: Module 01 — Support & Bug Raising  
 > **Specification**: Module 01 SRS v1.2  
-> **Stack**: Java 21 · Spring Boot 3.3.4 · MySQL 8.0 · Redis 7 / Redisson · MinIO / AWS S3 · Anthropic Claude API · React 19 + TypeScript 6 + Vite 8
+> **Stack**: Java 21 · Spring Boot 3.3.4 · MySQL 8.0 · Redis 7 / Redisson · MinIO / AWS S3 · Anthropic Claude & Google Gemini APIs · React 19 + TypeScript 6 + Vite 8
 
 ---
 
@@ -11,10 +11,10 @@
 **Module 01 (Support & Bug Raising)** is the unified enterprise intake, classification, SLA tracking, engineering escalation, and governance platform within the **Delivery Operations Suite (DOS)**. It enables employees to submit operational incidents, software defects, and service requests with visual evidence while automating downstream triage, assignment, SLA enforcement, and auditability:
 
 - **Single-Screen Intake & Sanitized Evidence (`FR-01`–`FR-04`, `FR-27`, `FR-28`):** Captures text descriptions up to 10,000 characters and up to 5 image attachments (`PNG`, `JPEG`, `GIF`, `WEBP`, up to 10 MB each), enforces Apache Tika magic-byte verification, strips EXIF/XMP metadata, scans for malware signatures, snapshots immutable requester attributes, allocates UTC date-scoped IDs (`DOS-YYYYMMDD-XXXX`), and acknowledges submissions asynchronously (`201 Created`).
-- **Safety-Hardened AI Triage & Human Override (`FR-05`–`FR-10`, `FR-29`, `FR-31`):** Executes prompt-sanitized, PII-redacted classification via Anthropic Claude (`claude-3-5-sonnet-20241022`, with deterministic rule fallback in non-production environments), validates strict RFC 8259 JSON outputs against active departments and priority scales (`P1`–`P4`), auto-routes tickets meeting the configurable confidence threshold (`0.75`), and routes low-confidence or failed analyses to the Support Agent Manual Triage Queue.
+- **Multi-Provider Safety-Hardened AI Triage & Policy-Driven Priority (`FR-05`–`FR-10`, `FR-29`, `FR-31`):** Executes prompt-sanitized, PII-redacted classification via **Anthropic Claude** (`claude-3-5-sonnet-20241022`) or **Google Gemini** (`gemini-3.5-flash-lite`)—configured via `DOS_AI_PROVIDER` and switchable at runtime via `ai.triage.provider` (with deterministic rule fallback in non-production environments)—incorporates active versioned **SLA Policy Documents** (`.pdf`, `.docx`, `.txt`, `.md` extracted via Apache PDFBox/POI) to derive ticket priority (`P1`–`P4`), validates strict RFC 8259 JSON outputs against active departments and priority scales, auto-routes tickets meeting the configurable confidence threshold (`0.75`), and routes low-confidence or failed analyses to the Support Agent Manual Triage Queue.
 - **12-State Lifecycle, Ownership Acceptance & SLA Engine (`FR-11`–`FR-20`, `FR-32`–`FR-34`, `NFR-14`):** Enforces role- and department-scoped transitions with optimistic concurrency (`@Version` / `ETag` / `If-Match`), explicit `POST /api/v1/tickets/{ticketId}/accept` ownership claiming, business-hours & holiday deadline calculations, `PENDING_REQUESTER` clock pausing/resuming, `50%/75%/90%` warning & breach events, and 5-business-day auto-closure.
-- **Bi-Directional Engineering Integrations & Durable Queues (`FR-22`, `FR-23`, `FR-25`, `NFR-07`, `NFR-15`, `NFR-16`):** Connects with the external Assignment System, Jira, and Azure DevOps using idempotency keys, HMAC-SHA256 / shared-secret webhooks, exponential backoff dead-letter retries, MySQL-backed Redis job queues (`job_queue_backup` + post-commit enqueue), and Redisson distributed scheduler locks.
-- **Tamper-Evident Cryptographic Audit & Runtime Governance (`FR-26`, `FR-38`, `NFR-06`, `NFR-17`):** Records state, security, SLA, and configuration mutations in an append-only SHA-256 hash-chained `audit_log` verifiable from genesis, alongside zero-redeploy runtime configuration management.
+- **Bi-Directional Engineering Integrations & Durable Queues (`FR-22`, `FR-23`, `FR-25`, `NFR-07`, `NFR-15`, `NFR-16`):** Connects with the external Assignment System, Atlassian Jira Cloud (supporting native nested Cloud webhooks and optional `JIRA_USERNAME` HTTP Basic Auth), and Azure DevOps (with numeric Work Item ID normalization/validation) using idempotency keys, HMAC-SHA256 / shared-secret webhooks, exponential backoff dead-letter retries, MySQL-backed Redis job queues (`job_queue_backup` + post-commit enqueue), and Redisson distributed scheduler locks.
+- **Tamper-Evident Cryptographic Audit & Runtime Governance (`FR-26`, `FR-38`, `FR-41`, `NFR-06`, `NFR-17`):** Records state, security, SLA, membership, and configuration mutations in an append-only SHA-256 hash-chained `audit_log` verifiable from genesis, alongside zero-redeploy runtime configuration, versioned SLA policy document management, and Administrator member/role management with immediate session revocation and self-lockout protection.
 
 ### Documentation Suite
 - [System Architecture & Core Engines](docs/ARCHITECTURE.md)
@@ -47,13 +47,13 @@ flowchart LR
     end
 
     subgraph Data["Persistence & Coordination"]
-        MYSQL[("MySQL 8.0\n27 Application Tables + Flyway V1-V6")]
+        MYSQL[("MySQL 8.0\n28 Application Tables + Flyway V1-V7")]
         REDIS[("Redis 7 + Redisson\nQueues, Token Denylist, Rate Limits, Distributed Locks")]
-        S3[("MinIO / AWS S3\nSanitized Image Attachments")]
+        S3[("MinIO / AWS S3\nSanitized Attachments & SLA Policy Docs")]
     end
 
     subgraph Ext["External Services"]
-        CLAUDE["Anthropic Claude API\n(claude-3-5-sonnet-20241022)"]
+        CLAUDE["Anthropic Claude / Google Gemini APIs\n(claude-3-5-sonnet / gemini-3.5-flash-lite)"]
         ASGN["External Assignment System\n(Dispatch + HMAC Callback)"]
         JIRA["Atlassian Jira\n(REST + Webhook)"]
         ADO["Azure DevOps\n(Work Items + Service Hook)"]
@@ -110,7 +110,7 @@ For rapid local development and UI walkthroughs without external MySQL, Redis, o
 
 ### Option B: Native Development Against Local MySQL 8, Redis 7 & MinIO
 1. Ensure MySQL 8.0 (`localhost:3306`, database `dos_support`), Redis 7 (`localhost:6379`), and optionally MinIO (`localhost:9000`) are running.
-2. Export environment variables (or rely on `application-dev.yml` defaults) and start the backend under the default `dev` profile (Flyway automatically applies migrations `V1`–`V6`):
+2. Export environment variables (or rely on `application-dev.yml` defaults) and start the backend under the default `dev` profile (Flyway automatically applies migrations `V1`–`V7`):
    ```bash
    mvn -f backend/pom.xml spring-boot:run -Dspring-boot.run.profiles=dev
    ```
@@ -199,7 +199,12 @@ Extracted directly from `backend/src/main/resources/application.yml`, `.env.exam
 | `S3_ACCESS_KEY` | `dos.storage.s3.access-key` | `minioadmin` | S3 access key ID (also MinIO root user in Docker Compose). |
 | `S3_SECRET_KEY` | `dos.storage.s3.secret-key` | `minioadmin` | S3 secret access key (also MinIO root password in Docker Compose). |
 | `S3_BUCKET` | `dos.storage.s3.bucket` | `dos-attachments` | Target bucket name (auto-created by `S3StorageService` on startup if missing). |
-| `ANTHROPIC_API_KEY` / `AI_API_KEY` / `DOS_AI_API_KEY` | `dos.ai.api-key` | `""` | Anthropic Claude API key (`prod` requires a valid key; non-`prod` falls back to `LocalFallbackTriageClient` if blank). |
+| `DOS_AI_PROVIDER` | `dos.ai.provider` | `CLAUDE` | Default AI triage provider (`CLAUDE` or `GEMINI`; runtime-overridable via `ai.triage.provider`). |
+| `ANTHROPIC_API_KEY` / `AI_API_KEY` / `DOS_AI_API_KEY` | `dos.ai.api-key` | `""` | Anthropic Claude API key (`prod` or `CLAUDE` runtime config requires a valid key; non-`prod` falls back when unconfigured). |
+| `GEMINI_API_KEY` | `dos.ai.gemini.api-key` | `""` | Google Gemini API key sent via `x-goog-api-key` header. |
+| `GEMINI_MODEL` | `dos.ai.gemini.model` | `gemini-3.5-flash-lite` | Google Gemini model identifier used by `GeminiTriageClient`. |
+| `GEMINI_BASE_URL` | `dos.ai.gemini.base-url` | `https://generativelanguage.googleapis.com` | Base URL for Google Gemini REST `generateContent` requests. |
+| `GEMINI_TIMEOUT_SECONDS` | `dos.ai.gemini.timeout-seconds` | `30` | HTTP client timeout (seconds) for Google Gemini API requests. |
 | `INTEGRATION_CONFLICT_STRATEGY` | `dos.integrations.conflict-strategy` | `MODULE_01_WINS` | Inbound Jira/ADO status conflict resolution (`MODULE_01_WINS`, `EXTERNAL_WINS`, `LATEST_WINS`; runtime-overridable via `integrations.conflict.strategy`). |
 | `ASSIGNMENT_BASE_URL` | `dos.integrations.assignment.base-url` | `http://localhost:8089/assignment` | Outbound Assignment System REST base URL. |
 | `ASSIGNMENT_MOCK_ENABLED` | `dos.integrations.assignment.mock-enabled` | `true` (`false` in `prod`) | Uses deterministic local mock assignment adapter in non-`prod`. |
@@ -209,7 +214,8 @@ Extracted directly from `backend/src/main/resources/application.yml`, `.env.exam
 | `ASSIGNMENT_WEBHOOK_SIGNATURE_VERIFICATION_ENABLED` | `dos.integrations.assignment.webhook.signature-verification-enabled` | `true` | Enforces HMAC verification (`prod` refuses startup if `false`). |
 | `JIRA_BASE_URL` | `dos.integrations.jira.base-url` | `http://localhost:8088/jira` | Jira REST API base URL. |
 | `JIRA_MOCK_ENABLED` | `dos.integrations.jira.mock-enabled` | `true` (`false` in `prod`) | Toggles local mock Jira client vs live HTTP client. |
-| `JIRA_AUTH_TOKEN` | `dos.integrations.jira.auth-token` | `""` | Outbound Jira API authentication token. |
+| `JIRA_USERNAME` | `dos.integrations.jira.username` | `""` | Optional Jira Cloud account email/username; when paired with `JIRA_AUTH_TOKEN`, sends HTTP `Basic Base64(username:token)`. |
+| `JIRA_AUTH_TOKEN` | `dos.integrations.jira.auth-token` | `""` | Outbound Jira API token or explicit `Basic `/`Bearer ` credential header value. |
 | `JIRA_WEBHOOK_SECRET` | `dos.integrations.jira.webhook.secret` | `""` | Shared secret / HMAC key verifying `/api/v1/integrations/jira/webhook`. |
 | `ADO_BASE_URL` | `dos.integrations.ado.base-url` | `http://localhost:8087/ado` | Azure DevOps organization/project base URL. |
 | `ADO_MOCK_ENABLED` | `dos.integrations.ado.mock-enabled` | `true` (`false` in `prod`) | Toggles local mock Azure DevOps client vs live HTTP client. |

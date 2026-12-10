@@ -23,6 +23,7 @@ public enum ErrorCode {
     TICKET_NOT_FOUND(HttpStatus.NOT_FOUND, "Ticket not found"),
     ILLEGAL_STATE_TRANSITION(HttpStatus.BAD_REQUEST, "The requested status transition is not permitted"),
     CONCURRENT_MODIFICATION(HttpStatus.CONFLICT, "The ticket was updated by another user; please refresh and retry"),
+    DATA_CONFLICT(HttpStatus.CONFLICT, "The requested operation conflicts with existing data"),
 
     // Attachments (FR-02, FR-27)
     ATTACHMENT_LIMIT_EXCEEDED(HttpStatus.BAD_REQUEST, "Maximum attachment count or size exceeded"),

@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import type {
+  AdminMember,
   AuditLog,
   AuditVerificationResult,
   BusinessCalendar,
   SystemConfig,
   Department,
+  Role,
   SlaPolicy,
+  SlaPolicyDocument,
   CalendarHoliday,
   RoutingRule,
   NotificationRule,
@@ -39,12 +42,33 @@ import {
   Eye,
   MessageSquare,
   Lock,
-  Send
+  Send,
+  Users,
+  UserPlus,
+  Copy,
+  Check,
+  Upload,
+  Download,
+  FileText
 } from 'lucide-react';
+
+const AVAILABLE_ROLES: { value: Role; label: string }[] = [
+  { value: 'ROLE_REQUESTER', label: 'Requester' },
+  { value: 'ROLE_SUPPORT_AGENT', label: 'Support Agent' },
+  { value: 'ROLE_RESOLVER', label: 'Resolver' },
+  { value: 'ROLE_ADMINISTRATOR', label: 'Administrator' },
+];
+
+const ROLE_LABELS: Record<Role, string> = {
+  ROLE_REQUESTER: 'Requester',
+  ROLE_SUPPORT_AGENT: 'Support Agent',
+  ROLE_RESOLVER: 'Resolver',
+  ROLE_ADMINISTRATOR: 'Administrator',
+};
 
 export const AdminConsole: React.FC = () => {
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<'AUDIT' | 'TICKETS' | 'CONFIGS' | 'DEPTS' | 'SLA' | 'DLQ' | 'NOTIFICATIONS'>('AUDIT');
+  const [activeTab, setActiveTab] = useState<'AUDIT' | 'TICKETS' | 'CONFIGS' | 'DEPTS' | 'SLA' | 'DLQ' | 'NOTIFICATIONS' | 'MEMBERS'>('AUDIT');
   const [loading, setLoading] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -102,6 +126,32 @@ export const AdminConsole: React.FC = () => {
   const [adminInternalComment, setAdminInternalComment] = useState(false);
   const [adminHistoryRefreshTrigger, setAdminHistoryRefreshTrigger] = useState(0);
 
+  // Members Management State
+  const [members, setMembers] = useState<AdminMember[]>([]);
+  const [memberKeyword, setMemberKeyword] = useState('');
+  const [isAddMemberModalOpen, setIsAddMemberModalOpen] = useState(false);
+  const [newMemberName, setNewMemberName] = useState('');
+  const [newMemberEmail, setNewMemberEmail] = useState('');
+  const [newMemberDepartment, setNewMemberDepartment] = useState('');
+  const [newMemberRoles, setNewMemberRoles] = useState<Role[]>(['ROLE_REQUESTER']);
+  const [addMemberError, setAddMemberError] = useState<string | null>(null);
+  const [createdCredentials, setCreatedCredentials] = useState<{
+    email: string;
+    fullName: string;
+    temporaryPassword: string;
+  } | null>(null);
+  const [copiedTempPassword, setCopiedTempPassword] = useState(false);
+  const [editingMember, setEditingMember] = useState<AdminMember | null>(null);
+  const [editMemberRoles, setEditMemberRoles] = useState<Role[]>([]);
+  const [editMemberError, setEditMemberError] = useState<string | null>(null);
+
+  // SLA Policy Document State
+  const [slaPolicyDocuments, setSlaPolicyDocuments] = useState<SlaPolicyDocument[]>([]);
+  const [selectedPolicyFile, setSelectedPolicyFile] = useState<File | null>(null);
+  const [uploadingPolicyDoc, setUploadingPolicyDoc] = useState(false);
+  const [showPolicyPreview, setShowPolicyPreview] = useState(false);
+  const [policyDocNotice, setPolicyDocNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
   const loadTabData = useCallback(async () => {
     setLoading(true);
     try {
@@ -126,14 +176,16 @@ export const AdminConsole: React.FC = () => {
         setDepartments(depts || []);
         setRoutingRules(rules || []);
       } else if (activeTab === 'SLA') {
-        const [policies, cals] = await Promise.all([
+        const [policies, cals, policyDocs] = await Promise.all([
           api.getSlaPolicies().catch(() => [] as SlaPolicy[]),
           api.getCalendars().catch(() => [] as BusinessCalendar[]),
+          api.getSlaPolicyDocuments().catch(() => [] as SlaPolicyDocument[]),
         ]);
         const targetCalId = selectedCalendarId || cals.find(c => c.isDefault)?.id || cals[0]?.id || 1;
         const hols = await api.getCalendarHolidays(Number(targetCalId)).catch(() => [] as CalendarHoliday[]);
-        setSlaPolicies(policies);
-        setCalendars(cals);
+        setSlaPolicies(Array.isArray(policies) ? policies : []);
+        setCalendars(Array.isArray(cals) ? cals : []);
+        setSlaPolicyDocuments(Array.isArray(policyDocs) ? policyDocs : []);
         if (!selectedCalendarId && cals.length > 0) {
           setSelectedCalendarId(Number(targetCalId));
         }
@@ -148,13 +200,22 @@ export const AdminConsole: React.FC = () => {
       } else if (activeTab === 'NOTIFICATIONS') {
         const rules = await api.getNotificationRules().catch(() => [] as NotificationRule[]);
         setNotificationRules(rules);
+      } else if (activeTab === 'MEMBERS') {
+        const [memberList, deptList] = await Promise.all([
+          api.getAdminMembers(memberKeyword.trim() || undefined),
+          departments.length === 0 ? api.getDepartments().catch(() => [] as Department[]) : Promise.resolve(departments),
+        ]);
+        setMembers(memberList || []);
+        if (departments.length === 0) {
+          setDepartments(deptList || []);
+        }
       }
     } catch (err: any) {
       setNotification({ type: 'error', message: err.message || 'Failed to load administration data' });
     } finally {
       setLoading(false);
     }
-  }, [activeTab, ticketStatusFilter, ticketKeywordFilter, selectedCalendarId]);
+  }, [activeTab, ticketStatusFilter, ticketKeywordFilter, selectedCalendarId, memberKeyword, departments]);
 
   useEffect(() => {
     let active = true;
@@ -183,15 +244,17 @@ export const AdminConsole: React.FC = () => {
             setRoutingRules(rules || []);
           }
         } else if (activeTab === 'SLA') {
-          const [policies, cals] = await Promise.all([
+          const [policies, cals, policyDocs] = await Promise.all([
             api.getSlaPolicies().catch(() => [] as SlaPolicy[]),
             api.getCalendars().catch(() => [] as BusinessCalendar[]),
+            api.getSlaPolicyDocuments().catch(() => [] as SlaPolicyDocument[]),
           ]);
           const targetCalId = selectedCalendarId || cals.find(c => c.isDefault)?.id || cals[0]?.id || 1;
           const hols = await api.getCalendarHolidays(Number(targetCalId)).catch(() => [] as CalendarHoliday[]);
           if (active) {
-            setSlaPolicies(policies);
-            setCalendars(cals);
+            setSlaPolicies(Array.isArray(policies) ? policies : []);
+            setCalendars(Array.isArray(cals) ? cals : []);
+            setSlaPolicyDocuments(Array.isArray(policyDocs) ? policyDocs : []);
             if (!selectedCalendarId && cals.length > 0) {
               setSelectedCalendarId(Number(targetCalId));
             }
@@ -209,6 +272,17 @@ export const AdminConsole: React.FC = () => {
         } else if (activeTab === 'NOTIFICATIONS') {
           const rules = await api.getNotificationRules().catch(() => [] as NotificationRule[]);
           if (active) setNotificationRules(rules);
+        } else if (activeTab === 'MEMBERS') {
+          const [memberList, deptList] = await Promise.all([
+            api.getAdminMembers(memberKeyword.trim() || undefined),
+            api.getDepartments().catch(() => [] as Department[]),
+          ]);
+          if (active) {
+            setMembers(memberList || []);
+            if (deptList && deptList.length > 0) {
+              setDepartments(deptList);
+            }
+          }
         }
       } catch (err: any) {
         if (active) {
@@ -224,7 +298,7 @@ export const AdminConsole: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [activeTab, ticketStatusFilter, ticketKeywordFilter, selectedCalendarId]);
+  }, [activeTab, ticketStatusFilter, ticketKeywordFilter, selectedCalendarId, memberKeyword]);
 
   const handleVerifyChain = async () => {
     setVerifyingAudit(true);
@@ -422,6 +496,66 @@ export const AdminConsole: React.FC = () => {
     }
   };
 
+  const handleUploadSlaDocument = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPolicyFile) return;
+    setUploadingPolicyDoc(true);
+    setPolicyDocNotice(null);
+    try {
+      const created = await api.uploadSlaPolicyDocument(selectedPolicyFile);
+      setSelectedPolicyFile(null);
+      setPolicyDocNotice({
+        type: 'success',
+        message: `Uploaded SLA policy v${created.versionNumber} (${created.fileName}, ${created.extractedCharCount} chars).`,
+      });
+      const docs = await api.getSlaPolicyDocuments().catch(() => [] as SlaPolicyDocument[]);
+      setSlaPolicyDocuments(Array.isArray(docs) && docs.length > 0 ? docs : [created]);
+    } catch (err: any) {
+      setPolicyDocNotice({
+        type: 'error',
+        message: err?.message || 'Failed to upload SLA policy document',
+      });
+    } finally {
+      setUploadingPolicyDoc(false);
+    }
+  };
+
+  const handleActivateSlaDocument = async (doc: SlaPolicyDocument) => {
+    setLoading(true);
+    setPolicyDocNotice(null);
+    try {
+      await api.activateSlaPolicyDocument(doc.id);
+      setPolicyDocNotice({
+        type: 'success',
+        message: `Activated SLA policy document v${doc.versionNumber} (${doc.fileName}).`,
+      });
+      const docs = await api.getSlaPolicyDocuments().catch(() => [] as SlaPolicyDocument[]);
+      setSlaPolicyDocuments(Array.isArray(docs) ? docs : []);
+    } catch (err: any) {
+      setPolicyDocNotice({
+        type: 'error',
+        message: err?.message || 'Failed to activate SLA policy document',
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDownloadSlaDocument = async (doc: SlaPolicyDocument) => {
+    try {
+      await api.downloadSlaPolicyDocument(doc.id, doc.fileName);
+    } catch (err: any) {
+      setPolicyDocNotice({
+        type: 'error',
+        message: err?.message || 'Failed to download SLA policy document',
+      });
+    }
+  };
+
+  const activePolicyDoc = Array.isArray(slaPolicyDocuments)
+    ? slaPolicyDocuments.find(d => d.active) || null
+    : null;
+
   const isTicketAcceptableForAdmin = (ticket: TicketSummary): boolean => {
     if (['ASSIGNMENT_PENDING', 'ASSIGNED', 'REOPENED'].includes(ticket.status)) {
       return true;
@@ -502,6 +636,99 @@ export const AdminConsole: React.FC = () => {
       setNotification({ type: 'success', message: 'Comment added to ticket.' });
     } catch (err: any) {
       setNotification({ type: 'error', message: err?.message || 'Failed to post comment' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const toggleRoleInList = (current: Role[], role: Role): Role[] =>
+    current.includes(role) ? current.filter(r => r !== role) : [...current, role];
+
+  const handleOpenAddMemberModal = () => {
+    setAddMemberError(null);
+    setNewMemberName('');
+    setNewMemberEmail('');
+    setNewMemberDepartment('');
+    setNewMemberRoles(['ROLE_REQUESTER']);
+    setIsAddMemberModalOpen(true);
+  };
+
+  const handleCreateMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAddMemberError(null);
+    if (!newMemberName.trim() || !newMemberEmail.trim()) {
+      setAddMemberError('Full name and email address are required.');
+      return;
+    }
+    if (newMemberRoles.length === 0) {
+      setAddMemberError('Please assign at least one role.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await api.createAdminMember({
+        name: newMemberName.trim(),
+        email: newMemberEmail.trim(),
+        roles: newMemberRoles,
+        department: newMemberDepartment.trim() || undefined,
+      });
+      setIsAddMemberModalOpen(false);
+      setNewMemberName('');
+      setNewMemberEmail('');
+      setNewMemberDepartment('');
+      setNewMemberRoles(['ROLE_REQUESTER']);
+      setNotification(null);
+      setCopiedTempPassword(false);
+      setCreatedCredentials({
+        email: res.member.email,
+        fullName: res.member.fullName,
+        temporaryPassword: res.temporaryPassword,
+      });
+      await loadTabData();
+    } catch (err: any) {
+      setAddMemberError(err?.message || 'Failed to create member');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCopyTempPassword = async () => {
+    if (!createdCredentials?.temporaryPassword) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(createdCredentials.temporaryPassword);
+      }
+      setCopiedTempPassword(true);
+    } catch {
+      setCopiedTempPassword(false);
+    }
+  };
+
+  const handleOpenEditRolesModal = (member: AdminMember) => {
+    setEditMemberError(null);
+    setEditingMember(member);
+    setEditMemberRoles([...member.roles]);
+  };
+
+  const handleSaveMemberRoles = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMember || editMemberRoles.length === 0) {
+      setEditMemberError('Please select at least one role.');
+      return;
+    }
+    setEditMemberError(null);
+    setLoading(true);
+    try {
+      const updated = await api.updateAdminMemberRoles(editingMember.id, editMemberRoles);
+      setMembers(prev => prev.map(m => (m.id === updated.id ? updated : m)));
+      setEditingMember(null);
+      setCreatedCredentials(null);
+      setNotification({
+        type: 'success',
+        message: `Roles updated for ${updated.fullName}. All active sessions for this member have been revoked.`,
+      });
+    } catch (err: any) {
+      setEditMemberError(err?.message || 'Failed to update member roles');
     } finally {
       setLoading(false);
     }
@@ -620,6 +847,15 @@ export const AdminConsole: React.FC = () => {
           className={`tab-btn${activeTab === 'NOTIFICATIONS' ? ' is-active' : ''}`}
         >
           <Sliders size={16} /> Notification Rules
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('MEMBERS')}
+          aria-pressed={activeTab === 'MEMBERS'}
+          className={`tab-btn${activeTab === 'MEMBERS' ? ' is-active' : ''}`}
+        >
+          <Users size={16} /> Members
         </button>
       </div>
 
@@ -893,91 +1129,266 @@ export const AdminConsole: React.FC = () => {
 
       {/* TAB 4: SLA Policies & Holidays */}
       {activeTab === 'SLA' && (
-        <div className="two-col" style={{ gap: 'var(--space-1500)' }}>
-          {/* SLA Policies */}
-          <div className="card" style={{ padding: 'var(--space-1500)' }}>
-            <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-1000) 0' }}>SLA Policies</h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-750)' }}>
-              {slaPolicies.map(p => (
-                <div
-                  key={p.id}
-                  style={{
-                    padding: 'var(--space-1000)',
-                    borderRadius: 'var(--radius-md)',
-                    background: 'var(--bg-glass)',
-                    border: '1px solid var(--border-subtle)'
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-350)' }}>
-                    <span style={{ fontWeight: 700, fontSize: 'var(--fs-950)' }}>{p.policyName}</span>
-                    {p.isDefault && <span className="badge badge-primary">DEFAULT POLICY</span>}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1500)' }}>
+          <div className="two-col" style={{ gap: 'var(--space-1500)' }}>
+            {/* SLA Policies */}
+            <div className="card" style={{ padding: 'var(--space-1500)' }}>
+              <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: '0 0 var(--space-1000) 0' }}>SLA Policies</h2>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-750)' }}>
+                {slaPolicies.map(p => (
+                  <div
+                    key={p.id}
+                    style={{
+                      padding: 'var(--space-1000)',
+                      borderRadius: 'var(--radius-md)',
+                      background: 'var(--bg-glass)',
+                      border: '1px solid var(--border-subtle)'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-350)' }}>
+                      <span style={{ fontWeight: 700, fontSize: 'var(--fs-950)' }}>{p.policyName}</span>
+                      {p.isDefault && <span className="badge badge-primary">DEFAULT POLICY</span>}
+                    </div>
+                    <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', margin: 0 }}>{p.description}</p>
                   </div>
-                  <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', margin: 0 }}>{p.description}</p>
+                ))}
+              </div>
+            </div>
+
+            {/* Calendar Holidays */}
+            <div className="card" style={{ padding: 'var(--space-1500)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)', marginBottom: 'var(--space-1000)' }}>
+                <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: 0 }}>Company Holidays</h2>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
+                  {calendars.length > 0 && (
+                    <select
+                      aria-label="Select business calendar"
+                      className="input"
+                      style={{ width: 220 }}
+                      value={selectedCalendarId || calendars.find(c => c.isDefault)?.id || calendars[0]?.id || ''}
+                      onChange={(e) => setSelectedCalendarId(Number(e.target.value))}
+                    >
+                      {calendars.map(c => (
+                        <option key={c.id} value={c.id}>
+                          {c.calendarName} ({c.timezone})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    onClick={() => setIsAddHolidayModalOpen(true)}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 'var(--fs-800)', display: 'flex', alignItems: 'center', gap: 'var(--space-300)' }}
+                  >
+                    <Plus size={14} /> Add Holiday
+                  </button>
                 </div>
-              ))}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)', maxHeight: 300, overflowY: 'auto' }}>
+                {holidays.length === 0 ? (
+                  <div style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-850)' }}>No holidays registered.</div>
+                ) : (
+                  holidays.map(h => (
+                    <div
+                      key={h.id}
+                      style={{
+                        padding: 'var(--space-750) var(--space-1000)',
+                        borderRadius: 'var(--radius-md)',
+                        background: 'var(--bg-primary)',
+                        border: '1px solid var(--border-subtle)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center'
+                      }}
+                    >
+                      <span style={{ fontWeight: 600, fontSize: 'var(--fs-850)' }}>{h.holidayName}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
+                        <span style={{ fontSize: 'var(--fs-812)', color: 'var(--primary)', fontWeight: 600 }}>{h.holidayDate}</span>
+                        <button type="button" onClick={() => handleDeleteHoliday(h.id)} className="btn btn-secondary btn-sm">Delete</button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+              {calendars.length > 0 && (
+                <div style={{ marginTop: 'var(--space-1000)', paddingTop: 'var(--space-750)', borderTop: '1px solid var(--border-subtle)', fontSize: 'var(--fs-812)', color: 'var(--text-secondary)' }}>
+                  <b>Calendars:</b> {calendars.map(c => `${c.calendarName} (${c.timezone} ${c.workStartTime}-${c.workEndTime})`).join(' | ')}
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Calendar Holidays */}
-          <div className="card" style={{ padding: 'var(--space-1500)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)', marginBottom: 'var(--space-1000)' }}>
-              <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: 0 }}>Company Holidays</h2>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
-                {calendars.length > 0 && (
-                  <select
-                    aria-label="Select business calendar"
-                    className="input"
-                    style={{ width: 220 }}
-                    value={selectedCalendarId || calendars.find(c => c.isDefault)?.id || calendars[0]?.id || ''}
-                    onChange={(e) => setSelectedCalendarId(Number(e.target.value))}
-                  >
-                    {calendars.map(c => (
-                      <option key={c.id} value={c.id}>
-                        {c.calendarName} ({c.timezone})
-                      </option>
-                    ))}
-                  </select>
-                )}
+          {/* AI SLA Policy Document Panel */}
+          <div className="card" style={{ padding: 'var(--space-1500)', display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 'var(--space-1000)' }}>
+              <div>
+                <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
+                  <FileText size={18} color="var(--primary)" /> AI SLA Policy Document
+                </h2>
+                <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', margin: 'var(--space-250) 0 0 0' }}>
+                  Upload a versioned SLA policy document (.pdf, .docx, .txt, .md). Extracted policy rules are injected directly into AI triage to derive ticket priority (P1–P4).
+                </p>
+              </div>
+              <form
+                onSubmit={handleUploadSlaDocument}
+                style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)', flexWrap: 'wrap' }}
+              >
+                <input
+                  type="file"
+                  accept=".pdf,.docx,.txt,.md"
+                  aria-label="Upload SLA policy document"
+                  className="input"
+                  style={{ width: 'auto', padding: 'var(--space-400)' }}
+                  onChange={(e) => setSelectedPolicyFile(e.target.files?.[0] || null)}
+                />
                 <button
-                  onClick={() => setIsAddHolidayModalOpen(true)}
-                  className="btn btn-secondary"
-                  style={{ fontSize: 'var(--fs-800)', display: 'flex', alignItems: 'center', gap: 'var(--space-300)' }}
+                  type="submit"
+                  disabled={uploadingPolicyDoc || !selectedPolicyFile}
+                  className="btn btn-primary btn-sm"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-300)', whiteSpace: 'nowrap' }}
                 >
-                  <Plus size={14} /> Add Holiday
+                  <Upload size={14} aria-hidden="true" />
+                  {uploadingPolicyDoc ? 'Uploading...' : 'Upload Policy Document'}
+                </button>
+              </form>
+            </div>
+
+            {policyDocNotice && (
+              <div
+                role={policyDocNotice.type === 'error' ? 'alert' : 'status'}
+                className={`notice notice-${policyDocNotice.type === 'success' ? 'success' : 'error'}`}
+                style={{ marginBottom: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span>{policyDocNotice.message}</span>
+                <button
+                  type="button"
+                  onClick={() => setPolicyDocNotice(null)}
+                  aria-label="Dismiss policy document notice"
+                  className="icon-btn-hit"
+                  style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}
+                >
+                  <X size={16} aria-hidden="true" />
                 </button>
               </div>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)', maxHeight: 300, overflowY: 'auto' }}>
-              {holidays.length === 0 ? (
-                <div style={{ color: 'var(--text-muted)', fontSize: 'var(--fs-850)' }}>No holidays registered.</div>
-              ) : (
-                holidays.map(h => (
-                  <div
-                    key={h.id}
-                    style={{
-                      padding: 'var(--space-750) var(--space-1000)',
-                      borderRadius: 'var(--radius-md)',
-                      background: 'var(--bg-primary)',
-                      border: '1px solid var(--border-subtle)',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center'
-                    }}
-                  >
-                    <span style={{ fontWeight: 600, fontSize: 'var(--fs-850)' }}>{h.holidayName}</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)' }}>
-                      <span style={{ fontSize: 'var(--fs-812)', color: 'var(--primary)', fontWeight: 600 }}>{h.holidayDate}</span>
-                      <button type="button" onClick={() => handleDeleteHoliday(h.id)} className="btn btn-secondary btn-sm">Delete</button>
-                    </div>
+            )}
+
+            {activePolicyDoc && (
+              <div style={{
+                padding: 'var(--space-1000)',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-primary)',
+                border: '1px solid var(--border-subtle)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 'var(--space-750)',
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
+                    <span className="badge badge-success">ACTIVE POLICY</span>
+                    <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                      v{activePolicyDoc.versionNumber} &bull; {activePolicyDoc.fileName}
+                    </span>
+                    <span style={{ fontSize: 'var(--fs-812)', color: 'var(--text-muted)' }}>
+                      {activePolicyDoc.extractedCharCount.toLocaleString()} extracted chars
+                    </span>
                   </div>
-                ))
-              )}
-            </div>
-            {calendars.length > 0 && (
-              <div style={{ marginTop: 'var(--space-1000)', paddingTop: 'var(--space-750)', borderTop: '1px solid var(--border-subtle)', fontSize: 'var(--fs-812)', color: 'var(--text-secondary)' }}>
-                <b>Calendars:</b> {calendars.map(c => `${c.calendarName} (${c.timezone} ${c.workStartTime}-${c.workEndTime})`).join(' | ')}
+                  <button
+                    type="button"
+                    onClick={() => setShowPolicyPreview(prev => !prev)}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    {showPolicyPreview ? 'Hide Extracted Text' : 'Preview Extracted Text'}
+                  </button>
+                </div>
+                {showPolicyPreview && (
+                  <pre style={{
+                    margin: 0,
+                    padding: 'var(--space-750)',
+                    background: 'var(--bg-card)',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid var(--border-subtle)',
+                    fontSize: 'var(--fs-800)',
+                    whiteSpace: 'pre-wrap',
+                    maxHeight: 240,
+                    overflowY: 'auto',
+                    color: 'var(--text-secondary)',
+                  }}>
+                    {activePolicyDoc.extractedTextPreview}
+                  </pre>
+                )}
               </div>
             )}
+
+            <div className="table-scroll" style={{ overflowX: 'auto' }}>
+              <table
+                className="data-table"
+                style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--fs-850)' }}
+              >
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--border-subtle)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Version</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>File Name</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Uploaded By</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Uploaded At</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Status</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {slaPolicyDocuments.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-1250)' }}>
+                        No SLA policy document uploaded yet. AI triage is currently using the general priority rules.
+                      </td>
+                    </tr>
+                  ) : (
+                    slaPolicyDocuments.map(doc => (
+                      <tr key={doc.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', fontWeight: 700, color: 'var(--primary)', whiteSpace: 'nowrap' }}>
+                          v{doc.versionNumber}
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>
+                          {doc.fileName}
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                          {doc.uploadedBy}
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                          {new Date(doc.uploadedAt).toLocaleString()}
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                          <span className={`badge ${doc.active ? 'badge-success' : 'badge-secondary'}`}>
+                            {doc.active ? 'ACTIVE' : 'ARCHIVED'}
+                          </span>
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                            {!doc.active && (
+                              <button
+                                type="button"
+                                onClick={() => handleActivateSlaDocument(doc)}
+                                disabled={loading}
+                                className="btn btn-primary btn-sm"
+                              >
+                                Set Active
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadSlaDocument(doc)}
+                              className="btn btn-secondary btn-sm"
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-250)' }}
+                            >
+                              <Download size={13} aria-hidden="true" /> Download
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -1119,13 +1530,26 @@ export const AdminConsole: React.FC = () => {
             <form onSubmit={handleSaveConfig} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
               <div>
                 <label htmlFor="adminconsole-field-1" className="form-label">Configuration Value ({editingConfig.valueType}) *</label>
-                <input id="adminconsole-field-1"
-                  type="text"
-                  className="input"
-                  value={newConfigValue}
-                  onChange={(e) => setNewConfigValue(e.target.value)}
-                  required
-                />
+                {editingConfig.configKey === 'ai.triage.provider' ? (
+                  <select
+                    id="adminconsole-field-1"
+                    aria-label="AI Triage Provider"
+                    className="input"
+                    value={newConfigValue}
+                    onChange={(e) => setNewConfigValue(e.target.value)}
+                  >
+                    <option value="CLAUDE">CLAUDE</option>
+                    <option value="GEMINI">GEMINI</option>
+                  </select>
+                ) : (
+                  <input id="adminconsole-field-1"
+                    type="text"
+                    className="input"
+                    value={newConfigValue}
+                    onChange={(e) => setNewConfigValue(e.target.value)}
+                    required
+                  />
+                )}
               </div>
 
               <div>
@@ -1398,6 +1822,342 @@ export const AdminConsole: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* TAB: Members Management */}
+      {activeTab === 'MEMBERS' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1500)' }}>
+          {createdCredentials && (
+            <div
+              role="status"
+              className="notice notice-success"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 'var(--space-750)',
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-250)' }}>
+                <div style={{ fontWeight: 700 }}>
+                  Member created: {createdCredentials.fullName} ({createdCredentials.email})
+                </div>
+                <div style={{ fontSize: 'var(--fs-850)', display: 'flex', alignItems: 'center', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
+                  <span>One-time temporary password:</span>
+                  <code style={{
+                    background: 'var(--bg-card)',
+                    color: 'var(--text-primary)',
+                    padding: 'var(--space-200) var(--space-500)',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid var(--success-border)',
+                    fontWeight: 700,
+                    letterSpacing: '0.03em',
+                  }}>
+                    {createdCredentials.temporaryPassword}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={handleCopyTempPassword}
+                    className="btn btn-secondary btn-sm"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-250)' }}
+                  >
+                    {copiedTempPassword ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                    {copiedTempPassword ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreatedCredentials(null)}
+                aria-label="Dismiss temporary password notice"
+                className="icon-btn-hit"
+                style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          <div className="card" style={{ padding: 'var(--space-1250)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-1000)' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 'var(--fs-1150)', fontWeight: 700 }}>Organization Members &amp; Access Roles</h2>
+              <p style={{ margin: 'var(--space-250) 0 0 0', fontSize: 'var(--fs-850)', color: 'var(--text-secondary)' }}>
+                Onboard team members with temporary credentials and manage RBAC role assignments. Role updates immediately revoke active sessions.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: 'var(--space-600)', flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                type="text"
+                aria-label="Search members by name or email"
+                className="input"
+                style={{ width: 260 }}
+                placeholder="Search by name, email, or ID..."
+                value={memberKeyword}
+                onChange={(e) => setMemberKeyword(e.target.value)}
+              />
+              <button
+                type="button"
+                onClick={handleOpenAddMemberModal}
+                className="btn btn-primary"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-400)', whiteSpace: 'nowrap' }}
+              >
+                <UserPlus size={16} aria-hidden="true" /> Add Member
+              </button>
+            </div>
+          </div>
+
+          <div className="card" style={{ padding: 'var(--space-1500)' }}>
+            <div className="table-scroll" style={{ overflowX: 'auto' }}>
+              <table
+                className="data-table"
+                style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--fs-850)' }}
+              >
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--border-subtle)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Name</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Email</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Department</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Roles</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Status</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {members.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-1500)' }}>
+                        No members match the current search.
+                      </td>
+                    </tr>
+                  ) : (
+                    members.map(member => (
+                      <tr key={member.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{member.fullName}</div>
+                          <div style={{ fontSize: 'var(--fs-750)', color: 'var(--text-muted)' }}>{member.employeeId}</div>
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                          {member.email}
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                          {member.department}
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle' }}>
+                          <div style={{ display: 'flex', gap: 'var(--space-300)', flexWrap: 'wrap' }}>
+                            {member.roles.map(role => (
+                              <span
+                                key={role}
+                                className={`badge ${role === 'ROLE_ADMINISTRATOR' ? 'badge-primary' : 'badge-secondary'}`}
+                              >
+                                {ROLE_LABELS[role] || role}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                          {member.locked ? (
+                            <span className="badge badge-danger">Locked</span>
+                          ) : member.active ? (
+                            <span className="badge badge-success">Active</span>
+                          ) : (
+                            <span className="badge badge-warning">Inactive</span>
+                          )}
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditRolesModal(member)}
+                            className="btn btn-secondary btn-sm"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-250)' }}
+                          >
+                            <Edit2 size={13} aria-hidden="true" /> Edit Roles
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Member Modal */}
+      <ModalDialog
+        isOpen={isAddMemberModalOpen}
+        onClose={() => setIsAddMemberModalOpen(false)}
+        title="Add Organization Member"
+        maxWidth="520px"
+      >
+        <form onSubmit={handleCreateMember} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
+          {addMemberError && (
+            <div role="alert" className="notice notice-error" style={{ marginBottom: 0 }}>
+              <span>{addMemberError}</span>
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="admin-member-name" className="form-label">Full Name *</label>
+            <input
+              id="admin-member-name"
+              type="text"
+              className="input"
+              placeholder="e.g. Jordan Taylor"
+              value={newMemberName}
+              onChange={(e) => setNewMemberName(e.target.value)}
+              required
+            />
+          </div>
+
+          <div>
+            <label htmlFor="admin-member-email" className="form-label">Email Address *</label>
+            <input
+              id="admin-member-email"
+              type="email"
+              className="input"
+              placeholder="e.g. jordan.taylor@dos.local"
+              value={newMemberEmail}
+              onChange={(e) => setNewMemberEmail(e.target.value)}
+              required
+            />
+          </div>
+
+          <div>
+            <label htmlFor="admin-member-department" className="form-label">Department (optional)</label>
+            <select
+              id="admin-member-department"
+              className="input"
+              value={newMemberDepartment}
+              onChange={(e) => setNewMemberDepartment(e.target.value)}
+            >
+              <option value="">General (Default)</option>
+              {departments
+                .filter(d => d.isActive)
+                .map(d => (
+                  <option key={d.id} value={d.name}>
+                    {d.name}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <fieldset style={{ border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)', padding: 'var(--space-750)' }}>
+            <legend style={{ fontWeight: 600, fontSize: 'var(--fs-850)', padding: '0 var(--space-300)' }}>
+              Assigned Roles *
+            </legend>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 'var(--space-500)' }}>
+              {AVAILABLE_ROLES.map(r => (
+                <label
+                  key={r.value}
+                  style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-400)', cursor: 'pointer', fontSize: 'var(--fs-875)' }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={newMemberRoles.includes(r.value)}
+                    onChange={() => setNewMemberRoles(prev => toggleRoleInList(prev, r.value))}
+                  />
+                  <span>{r.label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setIsAddMemberModalOpen(false)}
+              className="btn btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={loading || newMemberRoles.length === 0}
+              className="btn btn-primary"
+            >
+              Create Member
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Edit Member Roles Modal */}
+      <ModalDialog
+        isOpen={Boolean(editingMember)}
+        onClose={() => setEditingMember(null)}
+        title="Edit Member Roles"
+        maxWidth="500px"
+      >
+        {editingMember && (
+          <form onSubmit={handleSaveMemberRoles} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1000)' }}>
+            {editMemberError && (
+              <div role="alert" className="notice notice-error" style={{ marginBottom: 0 }}>
+                <span>{editMemberError}</span>
+              </div>
+            )}
+
+            <div style={{ padding: 'var(--space-750)', background: 'var(--bg-primary)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-875)' }}>
+              <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{editingMember.fullName}</div>
+              <div style={{ color: 'var(--text-secondary)', fontSize: 'var(--fs-812)' }}>{editingMember.email}</div>
+            </div>
+
+            <fieldset style={{ border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)', padding: 'var(--space-750)' }}>
+              <legend style={{ fontWeight: 600, fontSize: 'var(--fs-850)', padding: '0 var(--space-300)' }}>
+                Roles
+              </legend>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 'var(--space-500)' }}>
+                {AVAILABLE_ROLES.map(r => {
+                  const isSelfAdminGuard = editingMember.id === user?.id && r.value === 'ROLE_ADMINISTRATOR';
+                  return (
+                    <label
+                      key={r.value}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 'var(--space-400)',
+                        cursor: isSelfAdminGuard ? 'not-allowed' : 'pointer',
+                        fontSize: 'var(--fs-875)',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isSelfAdminGuard ? true : editMemberRoles.includes(r.value)}
+                        disabled={isSelfAdminGuard}
+                        onChange={() => setEditMemberRoles(prev => toggleRoleInList(prev, r.value))}
+                      />
+                      <span>{r.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {editingMember.id === user?.id && (
+              <p style={{ margin: 0, fontSize: 'var(--fs-812)', color: 'var(--text-muted)' }}>
+                Your own Administrator role is locked to prevent self-lockout.
+              </p>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-750)', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setEditingMember(null)}
+                className="btn btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={loading || editMemberRoles.length === 0}
+                className="btn btn-primary"
+              >
+                Save Roles
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
 
       {/* Ticket Detail & Ownership Modal */}
       <ModalDialog

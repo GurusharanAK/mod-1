@@ -286,3 +286,45 @@ export interface DeadLetterJob {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface AdminMember {
+  id: number;
+  username: string;
+  fullName: string;
+  email: string;
+  employeeId: string;
+  department: string;
+  roles: Role[];
+  active: boolean;
+  locked: boolean;
+  createdAt: string;
+}
+
+export interface CreateMemberRequest {
+  name: string;
+  email: string;
+  roles: string[];
+  department?: string;
+}
+
+export interface CreateMemberResponse {
+  member: AdminMember;
+  temporaryPassword: string;
+}
+
+export interface UpdateMemberRolesRequest {
+  roles: string[];
+}
+
+export interface SlaPolicyDocument {
+  id: number;
+  versionNumber: number;
+  fileName: string;
+  contentType: string;
+  fileSizeBytes: number;
+  active: boolean;
+  uploadedBy: string;
+  uploadedAt: string;
+  extractedCharCount: number;
+  extractedTextPreview: string;
+}

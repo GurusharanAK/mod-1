@@ -122,20 +122,30 @@ public class DataSeeder implements CommandLineRunner {
     }
 
     private void seedConfigurations() {
-        if (systemConfigurationRepository.count() > 0) {
-            return;
+        if (systemConfigurationRepository.count() == 0) {
+            log.info("Seeding initial dynamic system configurations (FR-38, OQ-06, OQ-10, OQ-17)...");
+            systemConfigurationRepository.saveAll(java.util.List.of(
+                    new com.org.dos.support.admin.model.SystemConfiguration("attachment.max-count", "5", "INTEGER", "Maximum attachments allowed per ticket", "SYSTEM_SEED"),
+                    new com.org.dos.support.admin.model.SystemConfiguration("attachment.max-size-bytes", "10485760", "INTEGER", "Maximum size per attachment (10MB)", "SYSTEM_SEED"),
+                    new com.org.dos.support.admin.model.SystemConfiguration("ai.triage.confidence-threshold", "0.75", "DECIMAL", "Minimum confidence for automatic triage", "SYSTEM_SEED"),
+                    new com.org.dos.support.admin.model.SystemConfiguration("retention.closed-ticket-days", "2555", "INTEGER", "Retention window for closed tickets (7 years)", "SYSTEM_SEED"),
+                    new com.org.dos.support.admin.model.SystemConfiguration("retention.attachment-days", "90", "INTEGER", "Retention window for attachments post-closure", "SYSTEM_SEED"),
+                    new com.org.dos.support.admin.model.SystemConfiguration("auth.max-failed-attempts", "5", "INTEGER", "Consecutive failed login attempts before lockout", "SYSTEM_SEED"),
+                    new com.org.dos.support.admin.model.SystemConfiguration("auth.lockout-minutes", "15", "INTEGER", "Account lockout duration in minutes", "SYSTEM_SEED")
+            ));
+            log.info("Successfully seeded system runtime configurations.");
         }
-        log.info("Seeding initial dynamic system configurations (FR-38, OQ-06, OQ-10, OQ-17)...");
-        systemConfigurationRepository.saveAll(java.util.List.of(
-                new com.org.dos.support.admin.model.SystemConfiguration("attachment.max-count", "5", "INTEGER", "Maximum attachments allowed per ticket", "SYSTEM_SEED"),
-                new com.org.dos.support.admin.model.SystemConfiguration("attachment.max-size-bytes", "10485760", "INTEGER", "Maximum size per attachment (10MB)", "SYSTEM_SEED"),
-                new com.org.dos.support.admin.model.SystemConfiguration("ai.triage.confidence-threshold", "0.75", "DECIMAL", "Minimum confidence for automatic triage", "SYSTEM_SEED"),
-                new com.org.dos.support.admin.model.SystemConfiguration("retention.closed-ticket-days", "2555", "INTEGER", "Retention window for closed tickets (7 years)", "SYSTEM_SEED"),
-                new com.org.dos.support.admin.model.SystemConfiguration("retention.attachment-days", "90", "INTEGER", "Retention window for attachments post-closure", "SYSTEM_SEED"),
-                new com.org.dos.support.admin.model.SystemConfiguration("auth.max-failed-attempts", "5", "INTEGER", "Consecutive failed login attempts before lockout", "SYSTEM_SEED"),
-                new com.org.dos.support.admin.model.SystemConfiguration("auth.lockout-minutes", "15", "INTEGER", "Account lockout duration in minutes", "SYSTEM_SEED")
-        ));
-        log.info("Successfully seeded system runtime configurations.");
+        seedConfigIfMissing("ai.triage.provider", "CLAUDE", "STRING",
+                "Active AI triage provider: CLAUDE or GEMINI");
+        seedConfigIfMissing("ai.triage.sla-doc-max-chars", "12000", "INTEGER",
+                "Maximum characters from active SLA policy document injected into AI triage prompt");
+    }
+
+    private void seedConfigIfMissing(String key, String value, String type, String description) {
+        if (systemConfigurationRepository.findByConfigKey(key).isEmpty()) {
+            systemConfigurationRepository.save(
+                    new com.org.dos.support.admin.model.SystemConfiguration(key, value, type, description, "SYSTEM_SEED"));
+        }
     }
 
     private void seedUsers() {

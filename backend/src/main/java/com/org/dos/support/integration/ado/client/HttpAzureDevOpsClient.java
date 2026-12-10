@@ -1,5 +1,7 @@
 package com.org.dos.support.integration.ado.client;
 
+import com.org.dos.support.common.error.BusinessException;
+import com.org.dos.support.common.error.ErrorCode;
 import com.org.dos.support.integration.ado.dto.AdoWorkItemResponse;
 import com.org.dos.support.integration.ado.dto.CreateAdoWorkItemRequest;
 import com.org.dos.support.integration.model.IntegrationLink;
@@ -16,6 +18,7 @@ import org.springframework.web.client.RestClient;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -100,20 +103,46 @@ public class HttpAzureDevOpsClient implements AzureDevOpsClient {
                     link != null ? link.getExternalKey() : "null");
             return;
         }
+        String rawId = (link.getExternalId() != null && !link.getExternalId().isBlank())
+                ? link.getExternalId()
+                : link.getExternalKey();
+        String numericId = normalizeNumericWorkItemId(rawId);
+
         try {
             List<Map<String, Object>> patchDoc = List.of(
                     Map.of("op", "add", "path", "/fields/System.History",
                             "value", "DOS ticket " + ticket.getTicketNumber() + " status: " + ticket.getStatus().name())
             );
             RestClient.RequestBodySpec req = restClient.patch()
-                    .uri("/_apis/wit/workitems/{id}?api-version=7.0", link.getExternalId())
+                    .uri("/_apis/wit/workitems/{id}?api-version=7.0", numericId)
                     .contentType(MediaType.parseMediaType("application/json-patch+json"));
             applyPatAuth(req);
             req.body(patchDoc).retrieve().toBodilessEntity();
+        } catch (BusinessException ex) {
+            throw ex;
         } catch (Exception ex) {
             log.warn("Outbound ADO status sync failed for [{}]: {}", link.getExternalKey(), ex.getMessage());
             throw new RuntimeException("Azure DevOps sync error: " + ex.getMessage(), ex);
         }
+    }
+
+    public static String normalizeNumericWorkItemId(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Azure DevOps work item ID must be a numeric ID (e.g., 50042)");
+        }
+        String normalized = raw.trim();
+        if (normalized.startsWith("#")) {
+            normalized = normalized.substring(1).trim();
+        }
+        if (normalized.toUpperCase(Locale.ROOT).startsWith("ADO-")) {
+            normalized = normalized.substring(4).trim();
+        }
+        if (!normalized.matches("^\\d+$")) {
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Azure DevOps work item ID must be a numeric ID (e.g., 50042)");
+        }
+        return normalized;
     }
 
     private void applyPatAuth(RestClient.RequestBodySpec req) {

@@ -1134,11 +1134,14 @@ export const ResolverConsole: React.FC = () => {
                 <input id="resolverconsole-ado-link-key"
                   type="text"
                   className="input"
-                  placeholder="e.g. 4201"
+                  placeholder="Enter numeric Work Item ID (e.g. 50042)"
                   value={adoExternalKey}
                   onChange={(e) => setAdoExternalKey(e.target.value)}
                   required
                 />
+                <p style={{ margin: 'var(--space-250) 0 0 0', fontSize: 'var(--fs-750)', color: 'var(--text-muted)' }}>
+                  Enter a numeric Azure DevOps Work Item ID (e.g., 50042). Optional # or ADO- prefixes are stripped automatically.
+                </p>
               </div>
             ) : (
               <>

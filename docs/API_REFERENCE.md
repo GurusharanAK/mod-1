@@ -55,7 +55,7 @@ All business, validation, security, and concurrency errors return a structured J
 
 ---
 
-## 2. Endpoint Reference by Controller (All 17 `@RestController`s)
+## 2. Endpoint Reference by Controller (All 18 `@RestController`s — 76 Endpoints)
 
 Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPPORT_AGENT`, `RES` = `ROLE_RESOLVER`, `ADM` = `ROLE_ADMINISTRATOR`, `ALL_AUTH` = any authenticated role (`REQ`, `AGT`, `RES`, `ADM`).
 
@@ -132,13 +132,13 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 | `POST` | `/api/v1/integrations/jira/{ticketId}/create` | `AGT`, `RES`, `ADM` | `CreateJiraIssueRequest { projectKey, issueType, summary }` | `200 OK` `JiraIssueResponse { externalId, externalKey, externalUrl, status }` |
 | `POST` | `/api/v1/integrations/jira/{ticketId}/link` | `AGT`, `RES`, `ADM` | `LinkJiraIssueRequest { externalKey, externalUrl? }` | `200 OK` `JiraIssueResponse` |
 | `POST` | `/api/v1/integrations/jira/{ticketId}/sync` | `AGT`, `RES`, `ADM` | Path `ticketId: Long` | `204 No Content` |
-| `POST` | `/api/v1/integrations/jira/webhook` | Shared Secret / HMAC (`X-Webhook-Secret` or `X-Hub-Signature-256`) | Optional `Idempotency-Key`; JSON body (`issueKey` or `issue.key`, top-level `status`, optional `updatedAt`) | `200 OK` `{ status: "processed", applied: true\|false, ticketNumber }` \| `{ status: "duplicate_ignored" }` (`404 RESOURCE_NOT_FOUND` if unlinked) |
+| `POST` | `/api/v1/integrations/jira/webhook` | Shared Secret / HMAC (`X-Webhook-Secret` or `X-Hub-Signature-256`) | Optional `Idempotency-Key`; JSON body supporting native Jira Cloud nested payloads (`issue.key`, `issue.fields.status.name`, `changelog.items[field=="status"].toString`, `issue.fields.updated`) and flat payloads (`issueKey`, `status`, `timestamp`/`updatedAt`); returns `400 VALIDATION_FAILED` if key or status is missing | `200 OK` `{ status: "processed", applied: true\|false, ticketNumber }` \| `{ status: "duplicate_ignored" }` (`404 RESOURCE_NOT_FOUND` if unlinked) |
 
 ### 2.11 `AdoIntegrationController` & `AdoWebhookController` (`/api/v1/integrations/ado`)
 | Method | Path | Access / Security | Request Body / Headers | Response |
 |---|---|---|---|---|
 | `POST` | `/api/v1/integrations/ado/{ticketId}/create` | `AGT`, `RES`, `ADM` | `CreateAdoWorkItemRequest { project, workItemType, title }` | `200 OK` `AdoWorkItemResponse { externalId, externalKey, externalUrl, state }` |
-| `POST` | `/api/v1/integrations/ado/{ticketId}/link` | `AGT`, `RES`, `ADM` | `LinkAdoWorkItemRequest { externalKey, externalUrl? }` | `200 OK` `AdoWorkItemResponse` |
+| `POST` | `/api/v1/integrations/ado/{ticketId}/link` | `AGT`, `RES`, `ADM` | `LinkAdoWorkItemRequest { externalKey, externalUrl? }` (normalizes optional `#` or `ADO-` prefix; validates numeric Work Item ID `^\d+$`, returning `400 VALIDATION_FAILED` otherwise; stores numeric `externalId` while preserving `ADO-` prefix in `externalKey` if provided) | `200 OK` `AdoWorkItemResponse` |
 | `POST` | `/api/v1/integrations/ado/{ticketId}/sync` | `AGT`, `RES`, `ADM` | Path `ticketId: Long` | `204 No Content` |
 | `POST` | `/api/v1/integrations/ado/webhook` | Shared Secret / HMAC (`X-Webhook-Secret` or `X-Hub-Signature-256`) | Optional `Idempotency-Key`; Azure DevOps JSON (`workItemId` / `externalKey` / `resource.id` / `resource.workItemId`, `status` / `state` / `resource.fields['System.State']`, optional `updatedAt` / `resource.revisedDate`) | `200 OK` `{ status: "processed", applied: true\|false, ticketNumber }` \| `{ status: "duplicate_ignored" }` (`404 RESOURCE_NOT_FOUND` if unlinked) |
 
@@ -178,8 +178,11 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 | `POST` | `/api/v1/admin/queue/dead-letter/{jobId}/replay` | Path `jobId: String` | `200 OK` `DeadLetterJobResponse` |
 
 ### 2.14 `AdminUserController` (`/api/v1/admin/users`)
-| Method | Path | Required Roles | Params | Response |
+| Method | Path | Required Roles | Request Body / Params | Response |
 |---|---|---|---|---|
+| `GET` | `/api/v1/admin/users` | `ADM` | Query: `keyword?` | `200 OK` `List<AdminMemberResponse { id, username, fullName, email, employeeId, department, roles, active, locked, createdAt }>` |
+| `POST` | `/api/v1/admin/users` | `ADM` | `CreateMemberRequest { name, email, roles, department? }` | `201 Created` `CreateMemberResponse { member: AdminMemberResponse, temporaryPassword }` (`409 DATA_CONFLICT` on duplicate email) |
+| `PUT` | `/api/v1/admin/users/{userId}/roles` | `ADM` | Path `userId: Long`; `UpdateMemberRolesRequest { roles }` | `200 OK` `AdminMemberResponse` (enforces self-lockout guard + immediately revokes user's active sessions) |
 | `POST` | `/api/v1/admin/users/{userId}/revoke-tokens` | `ADM` | Path `userId: Long` | `204 No Content` (revokes all refresh tokens & advances user watermark in DB + Redis) |
 
 ### 2.15 `AuditLogController` (`/api/v1/admin/audit-logs`)
@@ -187,3 +190,11 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 |---|---|---|---|---|
 | `GET` | `/api/v1/admin/audit-logs` | `ADM` | `entityType?`, `entityId?`, `Pageable` (`size=50`) | `200 OK` `Page<AuditLogResponse { id, entityType, entityId, action, actorId, actorType, actorRole, details, previousHash, currentHash, createdAt }>` |
 | `POST` | `/api/v1/admin/audit-logs/verify` | `ADM` | — | `200 OK` `AuditVerificationResponse { isChainValid, totalEntries, verifiedEntries, corruptedEntryId, message }` |
+
+### 2.16 `AdminSlaDocumentController` (`/api/v1/admin/sla-policy-documents`)
+| Method | Path | Required Roles | Request Body / Params | Response |
+|---|---|---|---|---|
+| `POST` | `/api/v1/admin/sla-policy-documents` | `ADM` | `multipart/form-data` `file: MultipartFile` (`.pdf`, `.docx`, `.txt`, `.md`) | `201 Created` `SlaPolicyDocumentResponse { id, versionNumber, fileName, contentType, fileSizeBytes, active, uploadedBy, uploadedAt, extractedCharCount, extractedTextPreview }` |
+| `GET` | `/api/v1/admin/sla-policy-documents` | `ADM` | — | `200 OK` `List<SlaPolicyDocumentResponse>` |
+| `PUT` | `/api/v1/admin/sla-policy-documents/{id}/activate` | `ADM` | Path `id: Long` | `200 OK` `SlaPolicyDocumentResponse` |
+| `GET` | `/api/v1/admin/sla-policy-documents/{id}/download` | `ADM` | Path `id: Long` | `200 OK` `InputStreamResource` (`Content-Disposition: attachment`) |
