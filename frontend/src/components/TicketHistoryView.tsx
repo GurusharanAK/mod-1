@@ -252,7 +252,7 @@ export const TicketHistoryView: React.FC<TicketHistoryViewProps> = ({
                   ) : (
                     <>
                       <span className="badge badge-secondary" style={{ fontSize: 'var(--fs-700)' }}>
-                        SUBMITTED
+                        INITIAL
                       </span>
                       <ArrowRight size={12} color="var(--text-muted)" />
                     </>

@@ -6,23 +6,22 @@ This guide details the containerized deployment architecture, setup, startup, he
 
 ## 1. Architecture Overview
 
-The containerized stack consists of six interconnected services communicating across an isolated internal bridge network (`dos-network`):
+The containerized stack consists of **five** interconnected services communicating across an isolated internal bridge network (`dos-network`):
 
 ```mermaid
 flowchart TD
     Client["Browser / External Client"] -->|Port 80| Frontend["frontend (Nginx Reverse Proxy & React SPA)"]
-    Frontend -->|"/api/ & /actuator/"| Backend["backend (Spring Boot 3.3.4, Java 21)"]
+    Frontend -->|"/api/ & /actuator/health"| Backend["backend (Spring Boot 3.3.4, Java 21)"]
     Backend -->|Port 3306| MySQL["mysql (MySQL 8.0)"]
     Backend -->|Port 6379| Redis["redis (Redis 7 Alpine)"]
     Backend -->|Port 9000| MinIO["minio (MinIO S3 Object Storage)"]
-    MinIOInit["minio-init (MinIO Client mc)"] -.->|"Bucket Init\n(dos-attachments)"| MinIO
 ```
 
 ### Security Posture:
-- **Single Public Ingress:** Only the frontend container binds to the host port (`80:80`). Internal services (`backend`, `mysql`, `redis`, `minio`, `minio-init`) are inaccessible from outside the Docker host.
-- **Non-Root Execution:** Backend runs under unprivileged system user `appuser:appgroup` (UID/GID 1001). Frontend static assets are served via hardened Nginx.
-- **Zero Hardcoded Secrets:** All credentials, database passwords, JWT secrets, and API keys are injected via environment variables (`.env`).
-- **Path-Style Object Storage:** In production (`SPRING_PROFILES_ACTIVE=prod`), the backend automatically activates `S3StorageService` targeting `http://minio:9000` with path-style access.
+- **Single Public Ingress:** Only the frontend container binds to the host port (`80:80`). Internal services (`backend`, `mysql`, `redis`, `minio`) are inaccessible from outside the Docker host.
+- **Non-Root Execution:** Backend runs under unprivileged system user `appuser:appgroup` (UID/GID 1001). Frontend static assets are served via Nginx (`frontend/nginx.conf`).
+- **Zero Hardcoded Secrets:** All credentials, database passwords, JWT secrets, Redis passwords, and API keys are injected via environment variables (`.env`).
+- **Path-Style Object Storage:** In production (`SPRING_PROFILES_ACTIVE=prod`), the backend activates `S3StorageService` targeting `S3_ENDPOINT` (`http://minio:9000` by default) with path-style access and auto-creates `S3_BUCKET` if missing.
 
 ---
 
@@ -46,19 +45,31 @@ flowchart TD
 | Variable | Default Value | Description |
 |---|---|---|
 | `FRONTEND_PORT` | `80` | Host port mapped to Nginx web entrypoint |
-| `MYSQL_ROOT_PASSWORD` | `root_password` | Root administrative password for MySQL 8.0 |
+| `APP_PUBLIC_BASE_URL` | `http://localhost` | Public base URL embedded in outbound integration links |
+| `MYSQL_ROOT_PASSWORD` | *(Required `:?`)* | Root administrative password for MySQL 8.0 |
 | `MYSQL_DATABASE` | `dos_support` | Schema name auto-created on MySQL startup |
-| `MYSQL_USER` | `dos_user` | Application database user |
-| `MYSQL_PASSWORD` | `dos_password` | Application database password |
-| `S3_ENDPOINT` | `http://minio:9000` | Internal MinIO service address for backend |
+| `MYSQL_USER` | *(Required `:?`)* | Application database user |
+| `MYSQL_PASSWORD` | *(Required `:?`)* | Application database password |
+| `REDIS_PORT` | `6379` | Redis server TCP port |
+| `REDIS_PASSWORD` | *(Required `:?`)* | Mandatory Redis `--requirepass` password |
+| `S3_ENDPOINT` | `http://minio:9000` | MinIO or AWS S3 endpoint URI |
 | `S3_REGION` | `us-east-1` | S3 region identifier for AWS SDK v2 client |
 | `S3_BUCKET` | `dos-attachments` | Name of the attachments object storage bucket |
-| `S3_ACCESS_KEY` | `minioadmin` | MinIO access key / root user |
-| `S3_SECRET_KEY` | `minioadmin` | MinIO secret key / root password |
-| `JWT_SECRET` | *(Base64 secret)* | 256-bit secret for signing HMAC access tokens |
-| `ASSIGNMENT_WEBHOOK_SECRET` | *(Secret)* | Shared secret for HMAC-SHA256 assignment webhook validation |
-| `ANTHROPIC_API_KEY` | `""` | Claude AI API key (falls back to local rule-based triage if unset) |
-| `COOKIE_SECURE` | `false` | Sets refresh cookie `Secure` flag (`true` if serving behind HTTPS) |
+| `S3_ACCESS_KEY` | *(Required `:?`)* | MinIO root user / S3 access key |
+| `S3_SECRET_KEY` | *(Required `:?`)* | MinIO root password / S3 secret key |
+| `JWT_SECRET` | *(Required `:?`)* | Base64-encoded 256-bit secret for signing HMAC access tokens |
+| `COOKIE_SECURE` | `true` (Compose `prod`) | Sets refresh & CSRF cookie `Secure` flag (`false` allowed for local HTTP testing with startup warning) |
+| `BOOTSTRAP_ADMIN_ENABLED` | `false` | Set `true` with username/password to seed an initial `ROLE_ADMINISTRATOR` on empty `prod` DB |
+| `BOOTSTRAP_ADMIN_USERNAME` | `""` | Initial bootstrap admin username |
+| `BOOTSTRAP_ADMIN_PASSWORD` | `""` | Initial bootstrap admin password |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost,http://localhost:80` | Comma-separated trusted browser origins (wildcards rejected in `prod`) |
+| `ASSIGNMENT_WEBHOOK_SECRET` | *(Required `:?`)* | Shared secret for HMAC-SHA256 assignment webhook validation |
+| `ASSIGNMENT_MOCK_ENABLED` | `false` | Enable/disable Assignment mock adapter (live endpoints use `ASSIGNMENT_BASE_URL`, `ASSIGNMENT_API_TOKEN`) |
+| `JIRA_MOCK_ENABLED` / `ADO_MOCK_ENABLED` | `false` | Enable/disable Jira & Azure DevOps mock adapters (`JIRA_*`, `ADO_*` wired in `docker-compose.yml`) |
+| `SPRING_MAIL_HOST` / `SPRING_MAIL_PORT` | `""` / `587` | Optional SMTP relay host/port (`SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD`, `MAIL_FROM`) |
+| `DOS_AI_PROVIDER` | `CLAUDE` | Default AI triage provider (`CLAUDE` or `GEMINI`) |
+| `ANTHROPIC_API_KEY` | `""` | Live Claude API key (**required** in `prod` when `CLAUDE` is active; no local fallback in `prod`) |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | `""` / `gemini-2.5-flash-lite` | Live Gemini API key (**required** in `prod` when `GEMINI` is active) & model slug |
 
 > [!IMPORTANT]
 > The `.env` file is explicitly ignored by Git in `.gitignore` to prevent credential leakage.
@@ -87,7 +98,7 @@ docker compose logs -f
 View specific service logs:
 ```bash
 docker compose logs -f backend
-docker compose logs -f minio-init
+docker compose logs -f minio
 ```
 
 ---
@@ -98,8 +109,8 @@ docker compose logs -f minio-init
 |---|---|---|
 | **Frontend UI** | `http://frontend:80` | `http://localhost/` |
 | **Backend REST API** | `http://backend:8080/api/v1` | `http://localhost/api/v1` |
-| **Actuator Health** | `http://backend:8080/actuator/health` | `http://localhost/actuator/health` |
-| **OpenAPI / Swagger** | `http://backend:8080/swagger-ui.html` | `http://localhost/swagger-ui.html` |
+| **Actuator Health** | `http://backend:8080/actuator/health` | `http://localhost/actuator/health` (exact path only via Nginx) |
+| **OpenAPI / Swagger** | Disabled in `prod` | Disabled in `prod` (not proxied by Nginx) |
 | **MySQL Database** | `mysql:3306` | Internal only |
 | **Redis Cache/Queue**| `redis:6379` | Internal only |
 | **MinIO API** | `http://minio:9000` | Internal only |
@@ -108,20 +119,19 @@ docker compose logs -f minio-init
 
 ## 6. Health Checks & Startup Ordering
 
-Docker Compose enforces strict dependency health conditions:
+Docker Compose enforces strict dependency health conditions across all 5 services:
 
 ```yaml
 mysql (healthy) \
-redis (healthy)  -> minio-init (completed) -> backend (healthy) -> frontend (healthy)
+redis (healthy)  -> backend (healthy) -> frontend (healthy)
 minio (healthy) /
 ```
 
 1. **`mysql`:** Probes `mysqladmin ping` every 10s until database accepts connections.
-2. **`redis`:** Probes `redis-cli ping` every 10s.
-3. **`minio`:** Probes MinIO HTTP health live probe (`/minio/health/live`).
-4. **`minio-init`:** Waits for `minio` health, executes `mc alias set` and `mc mb --ignore-existing myminio/dos-attachments`, and exits cleanly (`condition: service_completed_successfully`).
-5. **`backend`:** Starts after databases and bucket init complete. Health is checked via `wget -q --spider http://localhost:8080/actuator/health`.
-6. **`frontend`:** Starts after `backend` reports healthy, ensuring users never see 502 Bad Gateway during bootstrap.
+2. **`redis`:** Probes `redis-cli -a "$REDIS_PASSWORD" ping` every 10s.
+3. **`minio`:** Probes MinIO CLI readiness (`mc ready local`).
+4. **`backend`:** Starts after `mysql`, `redis`, and `minio` are healthy; `S3StorageService` ensures `S3_BUCKET` exists on startup. Health is checked via `wget -q --spider http://localhost:8080/actuator/health`.
+5. **`frontend`:** Starts after `backend` reports healthy, ensuring users never see 502 Bad Gateway during bootstrap.
 
 ---
 
@@ -134,8 +144,8 @@ Named volumes are defined with persistent volume bindings:
 
 ### Volume Backup:
 ```bash
-# Backup MySQL database
-docker compose exec mysql mysqldump -u dos_user -pdos_password dos_support > backup_db.sql
+# Backup MySQL database (uses MYSQL_USER / MYSQL_PASSWORD from container env)
+docker compose exec mysql sh -c 'mysqldump -u "$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"' > backup_db.sql
 
 # Backup MinIO data directory
 docker run --rm -v dos_minio_data:/data -v $(pwd):/backup alpine tar czf /backup/minio_backup.tar.gz /data
@@ -166,10 +176,10 @@ docker compose down -v
 
 ## 9. Troubleshooting & Diagnostics
 
-### 1. Backend Fails to Start (`minio-init` dependency)
-- **Symptom:** `dos-backend` stays in waiting state.
-- **Cause:** `minio-init` has not exited with code 0.
-- **Fix:** Inspect `docker compose logs minio-init`. Verify `S3_ACCESS_KEY` and `S3_SECRET_KEY` match `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`.
+### 1. Backend Fails to Start (Missing Required `.env` Variables or S3/MinIO Init)
+- **Symptom:** `docker compose up` fails interpolation or `dos-backend` fails healthcheck.
+- **Cause:** Required `:?` environment variables (`MYSQL_*`, `REDIS_PASSWORD`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `JWT_SECRET`, `ASSIGNMENT_WEBHOOK_SECRET`) are missing, or `S3_ACCESS_KEY`/`S3_SECRET_KEY` mismatch `minio`.
+- **Fix:** Inspect `.env` and `docker compose logs backend`. Verify `S3_ACCESS_KEY` and `S3_SECRET_KEY` match `minio` (`MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`).
 
 ### 2. File Upload Returns 413 Request Entity Too Large
 - **Symptom:** Submitting ticket with multiple attachments fails with HTTP 413.

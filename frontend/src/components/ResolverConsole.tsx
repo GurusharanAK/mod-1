@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { TicketSummary, TicketDetail, TicketStatus } from '../types';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -23,10 +23,20 @@ import {
   X
 } from 'lucide-react';
 
+const ACTIVE_WORKLOAD_STATUSES = [
+  'CLASSIFIED',
+  'ASSIGNMENT_PENDING',
+  'ASSIGNED',
+  'IN_PROGRESS',
+  'PENDING_REQUESTER',
+  'REOPENED',
+];
+
 export const ResolverConsole: React.FC = () => {
   const { user } = useAuth();
   const [tickets, setTickets] = useState<TicketSummary[]>([]);
   const [selectedTicket, setSelectedTicket] = useState<TicketSummary | null>(null);
+  const selectedTicketIdRef = useRef<number | null>(null);
   const [ticketDetail, setTicketDetail] = useState<TicketDetail | null>(null);
   const [historyRefreshTrigger, setHistoryRefreshTrigger] = useState(0);
   const [statusFilter, setStatusFilter] = useState<string>('ACTIVE');
@@ -69,7 +79,12 @@ export const ResolverConsole: React.FC = () => {
   const [commentText, setCommentText] = useState('');
   const [isInternalComment, setIsInternalComment] = useState(false);
 
+  useEffect(() => {
+    selectedTicketIdRef.current = selectedTicket?.id ?? null;
+  }, [selectedTicket]);
+
   const selectTicket = useCallback(async (ticket: TicketSummary) => {
+    selectedTicketIdRef.current = ticket.id;
     setSelectedTicket(ticket);
     try {
       const detail = await api.getTicketDetail(ticket.id);
@@ -93,10 +108,10 @@ export const ResolverConsole: React.FC = () => {
       });
       let all = res.content || [];
       if (statusFilter === 'ACTIVE') {
-        all = all.filter(t => ['CLASSIFIED', 'ASSIGNMENT_PENDING', 'ASSIGNED', 'IN_PROGRESS', 'PENDING_REQUESTER'].includes(t.status));
+        all = all.filter(t => ACTIVE_WORKLOAD_STATUSES.includes(t.status));
       }
       setTickets(all);
-      if (all.length > 0 && !selectedTicket) {
+      if (all.length > 0 && (!selectedTicketIdRef.current || !all.some(t => t.id === selectedTicketIdRef.current))) {
         void selectTicket(all[0]);
       }
     } catch (err: any) {
@@ -104,7 +119,7 @@ export const ResolverConsole: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, priorityFilter, slaStateFilter, keywordFilter, selectedTicket, selectTicket]);
+  }, [statusFilter, priorityFilter, slaStateFilter, keywordFilter, selectTicket]);
 
   useEffect(() => {
     let active = true;
@@ -118,17 +133,11 @@ export const ResolverConsole: React.FC = () => {
       if (!active) return;
       let all = res.content || [];
       if (statusFilter === 'ACTIVE') {
-        all = all.filter(t => ['CLASSIFIED', 'ASSIGNMENT_PENDING', 'ASSIGNED', 'IN_PROGRESS', 'PENDING_REQUESTER'].includes(t.status));
+        all = all.filter(t => ACTIVE_WORKLOAD_STATUSES.includes(t.status));
       }
       setTickets(all);
-      if (all.length > 0) {
-        setSelectedTicket(prev => {
-          if (!prev || !all.find(t => t.id === prev.id)) {
-            void selectTicket(all[0]);
-            return all[0];
-          }
-          return prev;
-        });
+      if (all.length > 0 && (!selectedTicketIdRef.current || !all.some(t => t.id === selectedTicketIdRef.current))) {
+        void selectTicket(all[0]);
       }
       setLoading(false);
     }).catch((err: any) => {
@@ -400,6 +409,7 @@ export const ResolverConsole: React.FC = () => {
             <option value="ASSIGNED">Assigned</option>
             <option value="IN_PROGRESS">In Progress</option>
             <option value="PENDING_REQUESTER">Pending Requester</option>
+            <option value="REOPENED">Reopened</option>
             <option value="RESOLVED">Resolved</option>
           </select>
           <button
@@ -1022,7 +1032,7 @@ export const ResolverConsole: React.FC = () => {
       <ModalDialog
         isOpen={isJiraModalOpen}
         onClose={() => setIsJiraModalOpen(false)}
-        title="Create Jira Defect"
+        title={jiraMode === 'LINK' ? 'Link Existing Jira Issue' : 'Create Jira Defect'}
         maxWidth="480px"
       >
         <div>
@@ -1102,7 +1112,7 @@ export const ResolverConsole: React.FC = () => {
                 disabled={actionLoading}
                 className="btn btn-primary"
               >
-                Create Jira Issue
+                {jiraMode === 'LINK' ? 'Link Issue' : 'Create Jira Issue'}
               </button>
             </div>
           </form>
@@ -1113,7 +1123,7 @@ export const ResolverConsole: React.FC = () => {
       <ModalDialog
         isOpen={isAdoModalOpen}
         onClose={() => setIsAdoModalOpen(false)}
-        title="Create Azure DevOps Work Item"
+        title={adoMode === 'LINK' ? 'Link Existing Azure DevOps Work Item' : 'Create Azure DevOps Work Item'}
         maxWidth="480px"
       >
         <div>
@@ -1196,7 +1206,7 @@ export const ResolverConsole: React.FC = () => {
                 disabled={actionLoading}
                 className="btn btn-primary"
               >
-                Create Work Item
+                {adoMode === 'LINK' ? 'Link Work Item' : 'Create Work Item'}
               </button>
             </div>
           </form>

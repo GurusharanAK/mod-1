@@ -111,7 +111,7 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 | `GET` | `/api/v1/triage/{id}` | `AGT`, `RES`, `ADM` | Path `id: Long` (`ticketId`) | `200 OK` `TriageDetailsResponse` |
 | `POST` | `/api/v1/triage/{id}/override` | `AGT`, `ADM` | `ManualTriageOverrideRequest { departmentId, priority, category?, affectedService?, overrideReason, submissionType? }` (`TicketType`) | `200 OK` `TicketResponse` |
 | `POST` | `/api/v1/triage/{id}/confirm` | `AGT`, `ADM` | Path `id: Long` (`ticketId`) | `200 OK` `TicketResponse` |
-| `GET` | `/api/v1/triage/departments` | `AGT`, `RES`, `ADM` | — | `200 OK` `List<Department>` |
+| `GET` | `/api/v1/triage/departments` | `AGT`, `RES`, `ADM` | — | `200 OK` `List<DepartmentResponse>` |
 
 ### 2.8 `AssignmentController`
 | Method | Path | Required Roles | Headers / Request Body | Response |
@@ -152,12 +152,12 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 | Method | Path | Request Body / Params | Response |
 |---|---|---|---|
 | `GET` | `/api/v1/admin/configs` | — | `200 OK` `List<SystemConfigResponse>` |
-| `PUT` | `/api/v1/admin/configs/{key}` | `UpdateConfigRequest { configValue, changeReason }` | `200 OK` `SystemConfigResponse` |
+| `PUT` | `/api/v1/admin/configs/{key}` | `UpdateConfigRequest { configValue, reason }` | `200 OK` `SystemConfigResponse` |
 | `GET` | `/api/v1/admin/departments` | — | `200 OK` `List<DepartmentResponse>` |
 | `POST` | `/api/v1/admin/departments` | `CreateDepartmentRequest { code, name, description? }` | `201 Created` `DepartmentResponse` |
 | `PUT` | `/api/v1/admin/departments/{id}` | `UpdateDepartmentRequest { name?, description?, isActive? }` | `200 OK` `DepartmentResponse` |
 | `GET` | `/api/v1/admin/routing-rules` | — | `200 OK` `List<RoutingRuleResponse>` |
-| `POST` | `/api/v1/admin/routing-rules` | `RoutingRuleRequest { ruleName, categoryPattern, keywordPattern?, targetDepartmentId, priorityOrder?, isActive? }` | `201 Created` `RoutingRuleResponse` |
+| `POST` | `/api/v1/admin/routing-rules` | `RoutingRuleRequest { ruleName, categoryPattern, keywordPattern?, targetDepartmentId, priorityOrder?, active? }` | `201 Created` `RoutingRuleResponse` |
 | `PUT` | `/api/v1/admin/routing-rules/{id}` | `RoutingRuleRequest` | `200 OK` `RoutingRuleResponse` |
 | `DELETE` | `/api/v1/admin/routing-rules/{id}` | Path `id: Long` | `204 No Content` |
 | `GET` | `/api/v1/admin/sla-policies` | — | `200 OK` `List<SlaPolicyResponse>` |
@@ -171,7 +171,7 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 | `POST` | `/api/v1/admin/calendars/holidays` | `CreateHolidayRequest { calendarId, holidayDate, holidayName }` | `201 Created` `HolidayResponse` |
 | `DELETE` | `/api/v1/admin/calendars/holidays/{id}` | Path `id: Long` | `204 No Content` |
 | `GET` | `/api/v1/admin/notification-rules` | — | `200 OK` `List<NotificationRuleResponse>` |
-| `POST` | `/api/v1/admin/notification-rules` | `NotificationRuleRequest { ruleName, eventType, channel, recipientSpec, isActive? }` | `201 Created` `NotificationRuleResponse` |
+| `POST` | `/api/v1/admin/notification-rules` | `NotificationRuleRequest { ruleName, eventType, channel, recipientSpec, active? }` | `201 Created` `NotificationRuleResponse` |
 | `PUT` | `/api/v1/admin/notification-rules/{id}` | `NotificationRuleRequest` | `200 OK` `NotificationRuleResponse` |
 | `DELETE` | `/api/v1/admin/notification-rules/{id}` | Path `id: Long` | `204 No Content` |
 | `GET` | `/api/v1/admin/queue/dead-letter` | `Pageable` (`size=20`) | `200 OK` `Page<DeadLetterJobResponse>` |
@@ -189,7 +189,7 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 | Method | Path | Required Roles | Query Params | Response |
 |---|---|---|---|---|
 | `GET` | `/api/v1/admin/audit-logs` | `ADM` | `entityType?`, `entityId?`, `Pageable` (`size=50`) | `200 OK` `Page<AuditLogResponse { id, entityType, entityId, action, actorId, actorType, actorRole, details, previousHash, currentHash, createdAt }>` |
-| `POST` | `/api/v1/admin/audit-logs/verify` | `ADM` | — | `200 OK` `AuditVerificationResponse { isChainValid, totalEntries, verifiedEntries, corruptedEntryId, message }` |
+| `POST` | `/api/v1/admin/audit-logs/verify` | `ADM` | — | `200 OK` `AuditVerificationResponse { isChainValid, verifiedEntries, brokenAtId, message }` |
 
 ### 2.16 `AdminSlaDocumentController` (`/api/v1/admin/sla-policy-documents`)
 | Method | Path | Required Roles | Request Body / Params | Response |

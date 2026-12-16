@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { TicketSummary, TicketDetail, TriageDetails, Department, TicketPriority } from '../types';
 import { api } from '../services/api';
 import { TicketHistoryView } from './TicketHistoryView';
@@ -20,6 +20,7 @@ import {
 export const AgentConsole: React.FC = () => {
   const [queue, setQueue] = useState<TicketSummary[]>([]);
   const [selectedTicket, setSelectedTicket] = useState<TicketDetail | TicketSummary | null>(null);
+  const selectedTicketIdRef = useRef<number | null>(null);
   const [triageDetails, setTriageDetails] = useState<TriageDetails | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [loading, setLoading] = useState(false);
@@ -49,7 +50,12 @@ export const AgentConsole: React.FC = () => {
 
   const [queueMode, setQueueMode] = useState<'MANUAL' | 'ALL'>('ALL');
 
+  useEffect(() => {
+    selectedTicketIdRef.current = selectedTicket?.id ?? null;
+  }, [selectedTicket]);
+
   const selectTicket = useCallback(async (ticket: TicketSummary) => {
+    selectedTicketIdRef.current = ticket.id;
     setSelectedTicket(ticket);
     try {
       const [details, fullDetail] = await Promise.all([
@@ -99,7 +105,7 @@ export const AgentConsole: React.FC = () => {
       const list = queueRes.content || [];
       setQueue(list);
       setDepartments(deptRes || []);
-      if (list.length > 0 && (!selectedTicket || !list.find(t => t.id === selectedTicket.id))) {
+      if (list.length > 0 && (!selectedTicketIdRef.current || !list.some(t => t.id === selectedTicketIdRef.current))) {
         void selectTicket(list[0]);
       }
     } catch (err: any) {
@@ -107,7 +113,7 @@ export const AgentConsole: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [queueMode, filterPriority, filterSlaState, filterKeyword, selectedTicket, selectTicket]);
+  }, [queueMode, filterPriority, filterSlaState, filterKeyword, selectTicket]);
 
   useEffect(() => {
     let active = true;
@@ -128,14 +134,8 @@ export const AgentConsole: React.FC = () => {
       const list = queueRes.content || [];
       setQueue(list);
       setDepartments(deptRes || []);
-      if (list.length > 0) {
-        setSelectedTicket(prev => {
-          if (!prev || !list.find(t => t.id === prev.id)) {
-            void selectTicket(list[0]);
-            return list[0];
-          }
-          return prev;
-        });
+      if (list.length > 0 && (!selectedTicketIdRef.current || !list.some(t => t.id === selectedTicketIdRef.current))) {
+        void selectTicket(list[0]);
       }
       setLoading(false);
     }).catch((err: any) => {

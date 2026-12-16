@@ -423,6 +423,9 @@ export class ApiService {
     duplicateOfTicketNumber?: string,
     expectedVersion?: number
   ): Promise<TicketDetail> {
+    const config = expectedVersion !== undefined
+      ? { headers: { 'If-Match': `"${expectedVersion}"` } }
+      : undefined;
     const res = await this.client.post<TicketDetail>(`/tickets/${id}/transitions`, {
       targetStatus,
       reason: reason || `Transitioned to ${targetStatus}`,
@@ -430,7 +433,7 @@ export class ApiService {
       rootCauseCategory,
       duplicateOfTicketNumber,
       expectedVersion,
-    });
+    }, config);
     return this.normalizeTicket<TicketDetail>(res.data);
   }
 

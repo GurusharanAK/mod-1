@@ -107,4 +107,95 @@ describe('RequesterPortal Component', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
   });
+
+  it('renders clean bullet separator, confirms RESOLVED ticket closure with version, and supports keyboard Add Screenshots button', async () => {
+    vi.spyOn(api, 'getMyTickets').mockResolvedValue({
+      content: [
+        {
+          id: 55,
+          ticketNumber: 'DOS-20261216-0055',
+          version: 7,
+          title: 'Resolved VPN Issue',
+          description: 'Certificate renewed',
+          submissionType: 'BUG',
+          category: 'Network',
+          status: 'RESOLVED',
+          priority: 'P2',
+          assignedTeam: 'IT Support',
+          assignedUserName: 'Diana Resolver',
+          slaAtRisk: false,
+          slaBreached: false,
+          createdAt: '2026-12-16T08:00:00Z',
+          updatedAt: '2026-12-16T09:00:00Z',
+        } as any,
+      ],
+      totalElements: 1,
+      totalPages: 1,
+    });
+    vi.spyOn(api, 'getTicketDetail').mockResolvedValue({
+      id: 55,
+      ticketNumber: 'DOS-20261216-0055',
+      version: 7,
+      title: 'Resolved VPN Issue',
+      description: 'Certificate renewed',
+      submissionType: 'BUG',
+      status: 'RESOLVED',
+      priority: 'P2',
+      resolutionSummary: 'Updated gateway cert',
+      rootCauseCategory: 'CONFIG_ERROR',
+      slaPausedTotalSeconds: 0,
+      attachments: [],
+      comments: [],
+    } as any);
+    vi.spyOn(api, 'getTicketHistory').mockResolvedValue([]);
+    const addAttachmentsSpy = vi.spyOn(api, 'addAttachments').mockResolvedValueOnce([]);
+    const transitionSpy = vi.spyOn(api, 'transitionTicket').mockResolvedValueOnce({
+      id: 55,
+      ticketNumber: 'DOS-20261216-0055',
+      version: 8,
+      title: 'Resolved VPN Issue',
+      description: 'Certificate renewed',
+      submissionType: 'BUG',
+      status: 'CLOSED',
+      priority: 'P2',
+      slaPausedTotalSeconds: 0,
+      attachments: [],
+      comments: [],
+    } as any);
+
+    render(<RequesterPortal />);
+    fireEvent.click(screen.getByRole('button', { name: /my submissions/i }));
+
+    const row = await screen.findByText('DOS-20261216-0055');
+    expect(screen.queryByText(/&bull;/)).not.toBeInTheDocument();
+    expect(screen.getByText(/IT Support • Diana Resolver/)).toBeInTheDocument();
+
+    fireEvent.click(row);
+    await screen.findByRole('dialog');
+
+    // Keyboard-accessible Add Screenshots button triggers file input and resets value
+    const addShotsBtn = screen.getByRole('button', { name: /add screenshots/i });
+    expect(addShotsBtn).toBeInTheDocument();
+    const hiddenFileInput = screen.getByLabelText(/add screenshots to ticket/i) as HTMLInputElement;
+    const png = new File(['png'], 'proof.png', { type: 'image/png' });
+    fireEvent.change(hiddenFileInput, { target: { files: [png] } });
+    await waitFor(() => {
+      expect(addAttachmentsSpy).toHaveBeenCalledWith(55, [png]);
+    });
+
+    // Confirm & Close Ticket transitions to CLOSED passing version
+    const closeBtn = screen.getByRole('button', { name: /confirm & close ticket/i });
+    fireEvent.click(closeBtn);
+    await waitFor(() => {
+      expect(transitionSpy).toHaveBeenCalledWith(
+        55,
+        'CLOSED',
+        'Requester confirmed resolution and closed ticket',
+        undefined,
+        undefined,
+        undefined,
+        7
+      );
+    });
+  });
 });

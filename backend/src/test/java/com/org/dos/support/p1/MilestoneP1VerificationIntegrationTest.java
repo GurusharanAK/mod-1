@@ -343,7 +343,8 @@ class MilestoneP1VerificationIntegrationTest {
         // Agent departments endpoint + override -> ASSIGNMENT_PENDING
         mockMvc.perform(get("/api/v1/triage/departments").header("Authorization", agentToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(2))));
+                .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(2))))
+                .andExpect(jsonPath("$[0].isActive", is(true)));
 
         mockMvc.perform(post("/api/v1/triage/{id}/override", p1Risk.getId())
                         .header("Authorization", agentToken)

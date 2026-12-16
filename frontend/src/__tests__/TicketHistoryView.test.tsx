@@ -94,7 +94,8 @@ describe('TicketHistoryView Component (F-12)', () => {
     expect(screen.getByText('Alice Engineer')).toBeInTheDocument();
 
     // Verify statuses
-    expect(screen.getAllByText('SUBMITTED')).toHaveLength(3);
+    expect(screen.getByText('INITIAL')).toBeInTheDocument();
+    expect(screen.getAllByText('SUBMITTED')).toHaveLength(2);
     expect(screen.getAllByText('CLASSIFIED')).toHaveLength(2);
     expect(screen.getByText('IN PROGRESS')).toBeInTheDocument();
 

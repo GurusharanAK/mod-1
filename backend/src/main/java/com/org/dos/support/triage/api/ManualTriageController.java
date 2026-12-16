@@ -1,5 +1,6 @@
 package com.org.dos.support.triage.api;
 
+import com.org.dos.support.admin.dto.DepartmentResponse;
 import com.org.dos.support.auth.model.User;
 import com.org.dos.support.auth.repository.UserRepository;
 import com.org.dos.support.auth.security.UserContext;
@@ -91,8 +92,11 @@ public class ManualTriageController {
     @GetMapping("/departments")
     @PreAuthorize("hasAnyRole('SUPPORT_AGENT', 'RESOLVER', 'ADMINISTRATOR')")
     @Operation(summary = "List active departments (FR-07)", description = "Returns allowed resolver departments for selection in manual override")
-    public ResponseEntity<List<Department>> getActiveDepartments() {
-        return ResponseEntity.ok(departmentRepository.findByIsActiveTrue());
+    public ResponseEntity<List<DepartmentResponse>> getActiveDepartments() {
+        List<DepartmentResponse> departments = departmentRepository.findByIsActiveTrue().stream()
+                .map(d -> new DepartmentResponse(d.getId(), d.getCode(), d.getName(), d.getDescription(), d.isActive()))
+                .toList();
+        return ResponseEntity.ok(departments);
     }
 
     private User getCurrentUser() {

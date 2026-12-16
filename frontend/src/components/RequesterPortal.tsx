@@ -40,7 +40,9 @@ export const RequesterPortal: React.FC = () => {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [pendingTransition, setPendingTransition] = useState<'CANCELLED' | 'REOPENED' | null>(null);
   const [transitionReason, setTransitionReason] = useState('');
+  const [isClosingTicket, setIsClosingTicket] = useState(false);
   const previewUrlsRef = useRef<string[]>([]);
+  const addMoreFileInputRef = useRef<HTMLInputElement>(null);
 
   // Comments State
   const [commentText, setCommentText] = useState('');
@@ -132,6 +134,7 @@ export const RequesterPortal: React.FC = () => {
 
     setAttachments(prev => [...prev, ...validFiles]);
     setAttachmentPreviews(prev => [...prev, ...validPreviews]);
+    e.target.value = '';
   };
 
   const removeAttachment = (index: number) => {
@@ -219,13 +222,46 @@ export const RequesterPortal: React.FC = () => {
     if (!selectedTicket || !pendingTransition || !transitionReason.trim()) return;
     setDetailError(null);
     try {
-      const updated = await api.transitionTicket(selectedTicket.id, pendingTransition, transitionReason.trim());
+      const updated = await api.transitionTicket(
+        selectedTicket.id,
+        pendingTransition,
+        transitionReason.trim(),
+        undefined,
+        undefined,
+        undefined,
+        selectedTicket.version
+      );
       setSelectedTicket(updated);
       setPendingTransition(null);
       setTransitionReason('');
       void loadMyTickets();
     } catch (err: any) {
       setDetailError(err.message || `Failed to move ticket to ${pendingTransition}`);
+    }
+  };
+
+  const handleConfirmClosure = async () => {
+    if (!selectedTicket || isClosingTicket) return;
+    setIsClosingTicket(true);
+    setDetailError(null);
+    try {
+      const updated = await api.transitionTicket(
+        selectedTicket.id,
+        'CLOSED',
+        'Requester confirmed resolution and closed ticket',
+        undefined,
+        undefined,
+        undefined,
+        selectedTicket.version
+      );
+      setSelectedTicket(updated);
+      setPendingTransition(null);
+      setTransitionReason('');
+      void loadMyTickets();
+    } catch (err: any) {
+      setDetailError(err.message || 'Failed to confirm ticket closure');
+    } finally {
+      setIsClosingTicket(false);
     }
   };
 
@@ -581,7 +617,7 @@ export const RequesterPortal: React.FC = () => {
                     </div>
                     <div style={{ fontWeight: 600, fontSize: 'var(--fs-1000)', color: 'var(--text-primary)' }}>{t.title}</div>
                     <div style={{ fontSize: 'var(--fs-750)', color: 'var(--text-secondary)', marginTop: 'var(--space-250)' }}>
-                      Assigned: {t.assignedTeam || 'Triage Queue'} {t.assignedUserName && `&bull; ${t.assignedUserName}`}
+                      Assigned: {t.assignedTeam || 'Triage Queue'} {t.assignedUserName && <> • {t.assignedUserName}</>}
                     </div>
                   </div>
 
@@ -669,16 +705,25 @@ export const RequesterPortal: React.FC = () => {
 
             {!['CLOSED', 'CANCELLED', 'REJECTED', 'DUPLICATE'].includes(selectedTicket.status) && (
               <div style={{ marginBottom: 'var(--space-1000)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)' }}>
-                <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
-                  <UploadCloud size={14} aria-hidden="true" /> Add Screenshots
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => addMoreFileInputRef.current?.click()}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    <UploadCloud size={14} aria-hidden="true" /> Add Screenshots
+                  </button>
                   <input
+                    ref={addMoreFileInputRef}
                     type="file"
                     multiple
                     accept="image/png,image/jpeg,image/gif,image/webp"
                     onChange={handleUploadMoreAttachments}
-                    style={{ display: 'none' }}
+                    className="sr-only"
+                    tabIndex={-1}
+                    aria-label="Add screenshots to ticket"
                   />
-                </label>
+                </div>
                 {selectedTicket.status !== 'RESOLVED' && (
                   <button
                     type="button"
@@ -705,16 +750,28 @@ export const RequesterPortal: React.FC = () => {
                       {selectedTicket.resolutionSummary || 'Issue resolved.'}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPendingTransition('REOPENED');
-                      setTransitionReason('');
-                    }}
-                    className="btn btn-primary btn-sm"
-                  >
-                    Reopen Ticket
-                  </button>
+                  <div style={{ display: 'flex', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
+                    {selectedTicket.status === 'RESOLVED' && (
+                      <button
+                        type="button"
+                        onClick={handleConfirmClosure}
+                        disabled={isClosingTicket}
+                        className="btn btn-secondary btn-sm"
+                      >
+                        {isClosingTicket ? 'Closing...' : 'Confirm & Close Ticket'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingTransition('REOPENED');
+                        setTransitionReason('');
+                      }}
+                      className="btn btn-primary btn-sm"
+                    >
+                      Reopen Ticket
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

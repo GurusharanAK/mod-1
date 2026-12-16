@@ -66,7 +66,7 @@ describe('ResolverConsole Component', () => {
   it('opens Resolve Ticket ModalDialog cleanly and closes on Escape', async () => {
     render(<ResolverConsole />);
 
-    const ticketBtn = await screen.findByText('DOS-20261125-0201');
+    const ticketBtn = (await screen.findAllByText('DOS-20261125-0201'))[0];
     fireEvent.click(ticketBtn);
 
     const resolveBtn = await screen.findByRole('button', { name: /resolve ticket/i });
@@ -130,7 +130,7 @@ describe('ResolverConsole Component', () => {
 
     render(<ResolverConsole />);
 
-    expect(await screen.findByText('Unassigned (Dept Queue)')).toBeInTheDocument();
+    expect((await screen.findAllByText('Unassigned (Dept Queue)')).length).toBeGreaterThan(0);
     const acceptBtns = await screen.findAllByRole('button', { name: /accept ticket/i });
     fireEvent.click(acceptBtns[0]);
 
@@ -192,7 +192,7 @@ describe('ResolverConsole Component', () => {
 
     render(<ResolverConsole />);
 
-    const ticketBtn = await screen.findByText('DOS-20261125-0201');
+    const ticketBtn = (await screen.findAllByText('DOS-20261125-0201'))[0];
     fireEvent.click(ticketBtn);
 
     const rejectBtn = await screen.findByRole('button', { name: /^reject$/i });
@@ -217,5 +217,60 @@ describe('ResolverConsole Component', () => {
         undefined
       );
     });
+  });
+
+  it('keeps REOPENED tickets in default ACTIVE workload, lists REOPENED filter, and shows Link copy in LINK mode', async () => {
+    const reopenedTicket = {
+      id: 204,
+      ticketNumber: 'DOS-20261216-0204',
+      version: 5,
+      title: 'Reopened auth regression',
+      description: 'Still failing after patch',
+      submissionType: 'BUG',
+      category: 'Auth',
+      status: 'REOPENED',
+      priority: 'P1',
+      assignedTeam: 'Engineering',
+      slaAtRisk: false,
+      slaBreached: false,
+      createdAt: '2026-12-16T08:00:00Z',
+      updatedAt: '2026-12-16T09:00:00Z',
+    } as any;
+
+    vi.spyOn(api, 'getTickets').mockResolvedValue({
+      content: [reopenedTicket],
+      totalElements: 1,
+      totalPages: 1,
+    });
+    vi.spyOn(api, 'getTicketDetail').mockResolvedValue({
+      ...reopenedTicket,
+      slaPausedTotalSeconds: 0,
+      attachments: [],
+      comments: [],
+      integrationLinks: [],
+    });
+
+    render(<ResolverConsole />);
+
+    const ticketBtn = (await screen.findAllByText('DOS-20261216-0204'))[0];
+    expect(ticketBtn).toBeInTheDocument();
+
+    const statusSelect = screen.getByLabelText(/filter tickets by status/i);
+    expect(statusSelect).toHaveTextContent('Reopened');
+
+    fireEvent.click(ticketBtn);
+
+    // Jira LINK mode shows Link Issue
+    fireEvent.click(await screen.findByRole('button', { name: /link jira bug/i }));
+    fireEvent.click(screen.getByRole('button', { name: /link existing key/i }));
+    expect(screen.getByRole('heading', { name: /link existing jira issue/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^link issue$/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+
+    // ADO LINK mode shows Link Work Item
+    fireEvent.click(await screen.findByRole('button', { name: /link azure devops/i }));
+    fireEvent.click(screen.getByRole('button', { name: /link existing id/i }));
+    expect(screen.getByRole('heading', { name: /link existing azure devops work item/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^link work item$/i })).toBeInTheDocument();
   });
 });

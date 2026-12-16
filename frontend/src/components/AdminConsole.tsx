@@ -694,10 +694,12 @@ export const AdminConsole: React.FC = () => {
 
   const handleCopyTempPassword = async () => {
     if (!createdCredentials?.temporaryPassword) return;
+    if (!navigator.clipboard?.writeText) {
+      setCopiedTempPassword(false);
+      return;
+    }
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(createdCredentials.temporaryPassword);
-      }
+      await navigator.clipboard.writeText(createdCredentials.temporaryPassword);
       setCopiedTempPassword(true);
     } catch {
       setCopiedTempPassword(false);
@@ -989,7 +991,7 @@ export const AdminConsole: React.FC = () => {
       {/* TAB 2: Dynamic Configurations */}
       {activeTab === 'CONFIGS' && (
         <div className="card" style={{ padding: 'var(--space-1500)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-1250)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)', marginBottom: 'var(--space-1250)' }}>
             <div>
               <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: 0 }}>System Runtime Configurations</h2>
               <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', margin: 'var(--space-250) 0 0 0' }}>
@@ -1050,7 +1052,7 @@ export const AdminConsole: React.FC = () => {
       {/* TAB 3: Resolver Departments */}
       {activeTab === 'DEPTS' && (
         <div className="card" style={{ padding: 'var(--space-1500)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-1250)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)', marginBottom: 'var(--space-1250)' }}>
             <div>
               <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: 0 }}>Registered Resolver Departments</h2>
               <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', margin: 'var(--space-250) 0 0 0' }}>
@@ -1116,7 +1118,7 @@ export const AdminConsole: React.FC = () => {
             {routingRules.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-400)' }}>
                 {routingRules.map((r) => (
-                  <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--space-600) var(--space-850)', background: 'var(--bg-primary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-812)' }}>
+                  <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)', padding: 'var(--space-600) var(--space-850)', background: 'var(--bg-primary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-812)' }}>
                     <span><b>{r.ruleName}</b> &bull; {r.categoryPattern} {r.keywordPattern ? `(${r.keywordPattern})` : ''} &rarr; <b>{r.targetDepartmentCode}</b></span>
                     <button type="button" onClick={() => handleDeleteRoutingRule(r.id)} className="btn btn-secondary btn-sm">Delete</button>
                   </div>
@@ -1396,7 +1398,7 @@ export const AdminConsole: React.FC = () => {
       {/* TAB 5: Dead-Letter Queue (DLQ) */}
       {activeTab === 'DLQ' && (
         <div className="card" style={{ padding: 'var(--space-1500)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-1250)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)', marginBottom: 'var(--space-1250)' }}>
             <div>
               <h2 style={{ fontSize: 'var(--fs-1250)', fontWeight: 700, margin: 0 }}>Dead-Letter Queue (Failed Integrations)</h2>
               <p style={{ fontSize: 'var(--fs-812)', color: 'var(--text-secondary)', margin: 'var(--space-250) 0 0 0' }}>
@@ -1467,7 +1469,7 @@ export const AdminConsole: React.FC = () => {
               <h3 style={{ fontSize: 'var(--fs-1100)', fontWeight: 700, margin: '0 0 var(--space-750) 0' }}>Queue Backup Dead-Letter Jobs</h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)' }}>
                 {deadLetterJobs.map((job) => (
-                  <div key={job.jobId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--space-600) var(--space-850)', background: 'var(--bg-primary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-812)' }}>
+                  <div key={job.jobId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)', padding: 'var(--space-600) var(--space-850)', background: 'var(--bg-primary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-812)' }}>
                     <div>
                       <b>{job.jobId}</b> ({job.queueName}) &bull; retries {job.retryCount}/{job.maxRetries}
                       {job.errorMessage && <div style={{ color: 'var(--danger-text)' }}>{job.errorMessage}</div>}
@@ -1502,7 +1504,7 @@ export const AdminConsole: React.FC = () => {
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-500)' }}>
               {notificationRules.map((r) => (
-                <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--space-750) var(--space-1000)', background: 'var(--bg-primary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-850)' }}>
+                <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)', padding: 'var(--space-750) var(--space-1000)', background: 'var(--bg-primary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', fontSize: 'var(--fs-850)' }}>
                   <div>
                     <b>{r.ruleName}</b> &bull; <span className="badge badge-info">{r.channel}</span> &bull; {r.eventType} &rarr; <code>{r.recipientSpec}</code>
                   </div>
@@ -1697,7 +1699,7 @@ export const AdminConsole: React.FC = () => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1500)' }}>
           <div className="card" style={{ padding: 'var(--space-1250)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-1000)' }}>
             <div>
-              <h2 style={{ margin: 0, fontSize: 'var(--fs-1150)', fontWeight: 700 }}>Global Ticket Queue &amp; Ownership</h2>
+              <h2 style={{ margin: 0, fontSize: 'var(--fs-1125)', fontWeight: 700 }}>Global Ticket Queue &amp; Ownership</h2>
               <p style={{ margin: 'var(--space-250) 0 0 0', fontSize: 'var(--fs-850)', color: 'var(--text-secondary)' }}>
                 Inspect cross-department tickets and explicitly accept ownership to initiate investigation.
               </p>
@@ -1880,7 +1882,7 @@ export const AdminConsole: React.FC = () => {
 
           <div className="card" style={{ padding: 'var(--space-1250)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-1000)' }}>
             <div>
-              <h2 style={{ margin: 0, fontSize: 'var(--fs-1150)', fontWeight: 700 }}>Organization Members &amp; Access Roles</h2>
+              <h2 style={{ margin: 0, fontSize: 'var(--fs-1125)', fontWeight: 700 }}>Organization Members &amp; Access Roles</h2>
               <p style={{ margin: 'var(--space-250) 0 0 0', fontSize: 'var(--fs-850)', color: 'var(--text-secondary)' }}>
                 Onboard team members with temporary credentials and manage RBAC role assignments. Role updates immediately revoke active sessions.
               </p>

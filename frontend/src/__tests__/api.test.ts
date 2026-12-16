@@ -236,4 +236,22 @@ describe('ApiService Axios Interceptors & Automatic Token Refresh', () => {
       });
     });
   });
+
+  it('sends If-Match header and expectedVersion body when transitionTicket receives expectedVersion', async () => {
+    const service = new ApiService(mockAxiosInstance);
+    mockAxiosInstance.post.mockResolvedValueOnce({
+      data: { id: 12, ticketNumber: 'DOS-20261216-0012', version: 4, status: 'CLOSED' },
+    });
+
+    await service.transitionTicket(12, 'CLOSED', 'Confirmed', undefined, undefined, undefined, 3);
+
+    expect(mockAxiosInstance.post).toHaveBeenCalledWith(
+      '/tickets/12/transitions',
+      expect.objectContaining({
+        targetStatus: 'CLOSED',
+        expectedVersion: 3,
+      }),
+      { headers: { 'If-Match': '"3"' } }
+    );
+  });
 });
