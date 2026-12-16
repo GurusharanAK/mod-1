@@ -58,7 +58,7 @@ public class GeminiTriageClient implements TriageClient {
             ObjectMapper objectMapper,
             @Autowired(required = false) Environment environment,
             @Value("${dos.ai.gemini.api-key:}") String apiKey,
-            @Value("${dos.ai.gemini.model:gemini-2.5-flash-lite}") String modelName,
+            @Value("${dos.ai.gemini.model:gemini-3.5-flash-lite}") String modelName,
             @Value("${dos.ai.gemini.base-url:https://generativelanguage.googleapis.com}") String baseUrl,
             @Value("${dos.ai.gemini.timeout-seconds:30}") int timeoutSeconds) {
         this(
@@ -93,7 +93,7 @@ public class GeminiTriageClient implements TriageClient {
         this.environment = environment;
         this.httpClient = httpClient;
         this.apiKey = apiKey != null ? apiKey : "";
-        this.modelName = (modelName != null && !modelName.isBlank()) ? modelName : "gemini-2.5-flash-lite";
+        this.modelName = (modelName != null && !modelName.isBlank()) ? modelName : "gemini-3.5-flash-lite";
         this.baseUrl = (baseUrl != null && !baseUrl.isBlank()) ? baseUrl : "https://generativelanguage.googleapis.com";
         this.timeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 30;
     }
@@ -186,14 +186,21 @@ public class GeminiTriageClient implements TriageClient {
                 return outputValidator.validateAndParse(extractedText, allowedDepartments);
             }
 
-            log.warn("Gemini API call failed with status {} for ticket [{}]",
-                    response.statusCode(), ticket.getTicketNumber());
             int status = response.statusCode();
-            if (status == 429 || status >= 500) {
-                throw new TransientTriageException("Gemini API transient HTTP " + status);
+            String errorDetail = extractErrorDetail(response.body());
+            if (errorDetail != null) {
+                log.warn("Gemini API call failed with status {} for ticket [{}]: {}",
+                        status, ticket.getTicketNumber(), errorDetail);
+            } else {
+                log.warn("Gemini API call failed with status {} for ticket [{}]",
+                        status, ticket.getTicketNumber());
             }
-            throw new BusinessException(ErrorCode.AI_TRIAGE_FAILED,
-                    "Gemini API returned HTTP " + status);
+            String message = "Gemini API returned HTTP " + status + (errorDetail != null ? ": " + errorDetail : "");
+            if (status == 429 || status >= 500) {
+                throw new TransientTriageException("Gemini API transient HTTP " + status
+                        + (errorDetail != null ? ": " + errorDetail : ""));
+            }
+            throw new BusinessException(ErrorCode.AI_TRIAGE_FAILED, message);
         } catch (BusinessException ex) {
             throw ex;
         } catch (HttpTimeoutException ex) {
@@ -216,6 +223,29 @@ public class GeminiTriageClient implements TriageClient {
     private String normalizeBaseUrl(String rawUrl) {
         String trimmed = rawUrl.trim();
         return trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
+    }
+
+    private String extractErrorDetail(String responseBody) {
+        if (responseBody == null || responseBody.isBlank()) {
+            return null;
+        }
+        String rawDetail = null;
+        try {
+            JsonNode root = objectMapper.readTree(responseBody);
+            JsonNode errorNode = root.path("error");
+            if (errorNode.isObject()) {
+                rawDetail = errorNode.path("message").asText("").trim();
+            } else if (errorNode.isTextual()) {
+                rawDetail = errorNode.asText("").trim();
+            }
+        } catch (Exception ignored) {
+            rawDetail = responseBody.trim();
+        }
+        if (rawDetail == null || rawDetail.isBlank()) {
+            return null;
+        }
+        String collapsed = rawDetail.replaceAll("\\s+", " ").trim();
+        return collapsed.length() > 240 ? collapsed.substring(0, 240) + "..." : collapsed;
     }
 
     private Map<String, Object> buildResponseJsonSchema(List<Department> allowedDepartments) {

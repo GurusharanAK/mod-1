@@ -69,7 +69,7 @@ flowchart TD
 | `SPRING_MAIL_HOST` / `SPRING_MAIL_PORT` | `""` / `587` | Optional SMTP relay host/port (`SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD`, `MAIL_FROM`) |
 | `DOS_AI_PROVIDER` | `CLAUDE` | Default AI triage provider (`CLAUDE` or `GEMINI`) |
 | `ANTHROPIC_API_KEY` | `""` | Live Claude API key (**required** in `prod` when `CLAUDE` is active; no local fallback in `prod`) |
-| `GEMINI_API_KEY` / `GEMINI_MODEL` | `""` / `gemini-2.5-flash-lite` | Live Gemini API key (**required** in `prod` when `GEMINI` is active) & model slug |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | `""` / `gemini-3.5-flash-lite` | Live Gemini API key (**required** in `prod` when `GEMINI` is active) & model slug |
 
 > [!IMPORTANT]
 > The `.env` file is explicitly ignored by Git in `.gitignore` to prevent credential leakage.

@@ -200,7 +200,25 @@ class GeminiTriageClientTest {
                 () -> client.classify(sampleTicket, departments));
         assertEquals(ErrorCode.AI_TRIAGE_FAILED, parseEx.getErrorCode());
 
-        // 4. Blank key in prod fails fast
+        // 4. HTTP 404 surfaces Gemini error.message in exception
+        wireMockServer.resetAll();
+        wireMockServer.stubFor(post(urlPathEqualTo("/v1beta/models/gemini-3.5-flash-lite:generateContent"))
+                .willReturn(aResponse().withStatus(404).withBody(
+                        "{\"error\":{\"code\":404,\"message\":\"This model models/gemini-2.5-flash-lite is no longer available to new users.\"}}")));
+
+        BusinessException notFoundEx = assertThrows(BusinessException.class,
+                () -> client.classify(sampleTicket, departments));
+        assertEquals(ErrorCode.AI_TRIAGE_FAILED, notFoundEx.getErrorCode());
+        assertTrue(notFoundEx.getMessage().contains("HTTP 404"));
+        assertTrue(notFoundEx.getMessage().contains("no longer available"));
+
+        // 5. Default model slug falls back to gemini-3.5-flash-lite when blank
+        GeminiTriageClient defaultModelClient = new GeminiTriageClient(
+                promptSanitizer, outputValidator, fallbackClient, objectMapper,
+                new MockEnvironment(), HttpClient.newHttpClient(), "test-gemini-secret", "", wireMockServer.baseUrl(), 10);
+        assertEquals("gemini:gemini-3.5-flash-lite", defaultModelClient.getModelVersion());
+
+        // 6. Blank key in prod fails fast
         Environment prodEnv = new MockEnvironment().withProperty("spring.profiles.active", "prod");
         ((MockEnvironment) prodEnv).setActiveProfiles("prod");
         GeminiTriageClient prodClient = new GeminiTriageClient(
