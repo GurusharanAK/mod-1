@@ -273,4 +273,49 @@ describe('ResolverConsole Component', () => {
     expect(screen.getByRole('heading', { name: /link existing azure devops work item/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^link work item$/i })).toBeInTheDocument();
   });
+
+  it('shows resolver department in header, ASSIGNMENT_PENDING filter option, and departmentName in list & detail view', async () => {
+    const deptTicket = {
+      id: 205,
+      ticketNumber: 'DOS-20261216-0205',
+      version: 2,
+      title: 'Policy review request',
+      description: 'Needs HR policy signoff',
+      submissionType: 'REQUEST',
+      status: 'ASSIGNMENT_PENDING',
+      priority: 'P3',
+      departmentId: 5,
+      departmentCode: 'HR_OPS',
+      departmentName: 'HR Operations',
+      assignedTeam: 'HR Operations',
+      slaAtRisk: false,
+      slaBreached: false,
+      createdAt: '2026-12-16T08:30:00Z',
+    } as any;
+
+    vi.spyOn(api, 'getTickets').mockResolvedValue({
+      content: [deptTicket],
+      totalElements: 1,
+      totalPages: 1,
+    });
+    vi.spyOn(api, 'getTicketDetail').mockResolvedValue({
+      ...deptTicket,
+      slaPausedTotalSeconds: 0,
+      attachments: [],
+      comments: [],
+      integrationLinks: [],
+    });
+
+    render(<ResolverConsole />);
+
+    expect(screen.getByText('Dept: Engineering')).toBeInTheDocument();
+    const statusSelect = screen.getByLabelText(/filter tickets by status/i);
+    expect(statusSelect).toHaveTextContent('Assignment Pending');
+
+    // Department name appears in both list item pill and detail metadata
+    await waitFor(() => {
+      expect(screen.getAllByText('HR Operations').length).toBeGreaterThanOrEqual(2);
+    });
+    expect(screen.getByText('Department / Team:')).toBeInTheDocument();
+  });
 });

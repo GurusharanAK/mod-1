@@ -117,7 +117,7 @@ public class GeminiTriageClient implements TriageClient {
                 throw new BusinessException(ErrorCode.AI_TRIAGE_FAILED,
                         "Gemini API key is required in production profile when GEMINI provider is selected");
             }
-            log.debug("No Gemini API key configured (non-prod); delegating triage to local rule-based fallback");
+            log.warn("No Gemini API key configured (non-prod); delegating triage to local rule-based fallback");
             return fallbackClient.classify(ticket, allowedDepartments);
         }
 
@@ -133,7 +133,7 @@ public class GeminiTriageClient implements TriageClient {
             generationConfig.put("temperature", 0.1);
             generationConfig.put("maxOutputTokens", 1024);
             generationConfig.put("responseMimeType", "application/json");
-            generationConfig.put("responseJsonSchema", buildResponseJsonSchema());
+            generationConfig.put("responseJsonSchema", buildResponseJsonSchema(allowedDepartments));
 
             Map<String, Object> requestBody = new LinkedHashMap<>();
             requestBody.put("systemInstruction", Map.of("parts", List.of(Map.of("text", effectiveSystemPrompt))));
@@ -218,12 +218,23 @@ public class GeminiTriageClient implements TriageClient {
         return trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
     }
 
-    private Map<String, Object> buildResponseJsonSchema() {
+    private Map<String, Object> buildResponseJsonSchema(List<Department> allowedDepartments) {
         Map<String, Object> props = new LinkedHashMap<>();
         props.put("submission_type", Map.of("type", "string", "enum", List.of("REQUEST", "BUG", "INCIDENT", "OTHER")));
         props.put("category", Map.of("type", "string"));
         props.put("affected_service", Map.of("type", "string"));
-        props.put("recommended_department", Map.of("type", "string"));
+
+        List<String> activeDeptCodes = allowedDepartments == null ? List.of() : allowedDepartments.stream()
+                .filter(d -> d != null && d.isActive() && d.getCode() != null && !d.getCode().isBlank())
+                .map(Department::getCode)
+                .distinct()
+                .toList();
+        if (!activeDeptCodes.isEmpty()) {
+            props.put("recommended_department", Map.of("type", "string", "enum", activeDeptCodes));
+        } else {
+            props.put("recommended_department", Map.of("type", "string"));
+        }
+
         props.put("recommended_priority", Map.of("type", "string", "enum", List.of("P1", "P2", "P3", "P4")));
         props.put("confidence_score", Map.of("type", "number"));
         props.put("rationale", Map.of("type", "string"));

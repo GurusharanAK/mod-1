@@ -19,10 +19,13 @@ import com.org.dos.support.ticket.model.TicketStatus;
 import com.org.dos.support.ticket.repository.TicketCommentRepository;
 import com.org.dos.support.ticket.repository.TicketRepository;
 import com.org.dos.support.ticket.repository.TicketSpecifications;
+import com.org.dos.support.triage.model.Department;
+import com.org.dos.support.triage.repository.DepartmentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -30,9 +33,14 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Service managing ticket lifecycle: submission, attachment processing, and retrieval.
@@ -57,6 +65,9 @@ public class TicketService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.org.dos.support.common.metrics.SupportMetricsService metricsService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DepartmentRepository departmentRepository;
 
     public TicketService(
             TicketRepository ticketRepository,
@@ -291,8 +302,7 @@ public class TicketService {
         UserPrincipal principal = userContext.getCurrentUser()
                 .orElseThrow(() -> new BusinessException(ErrorCode.ACCESS_DENIED, "Authentication required"));
 
-        return ticketRepository.findByRequesterIdOrderByCreatedAtDesc(principal.getId(), pageable)
-                .map(this::toResponse);
+        return mapPageToResponses(ticketRepository.findByRequesterIdOrderByCreatedAtDesc(principal.getId(), pageable));
     }
 
     @Transactional(readOnly = true)
@@ -312,8 +322,7 @@ public class TicketService {
                 criteria.createdTo(),
                 criteria.keyword()
         );
-        return ticketRepository.findAll(TicketSpecifications.withCriteria(scoped), pageable)
-                .map(this::toResponse);
+        return mapPageToResponses(ticketRepository.findAll(TicketSpecifications.withCriteria(scoped), pageable));
     }
 
     @Transactional(readOnly = true)
@@ -327,6 +336,10 @@ public class TicketService {
 
     @Transactional(readOnly = true)
     public Page<TicketResponse> searchTickets(TicketSpecifications.SearchCriteria criteria, Pageable pageable) {
+        boolean isAdminOrAgent = userContext.hasRole("ROLE_ADMINISTRATOR")
+                || userContext.hasRole("ROLE_SUPPORT_AGENT");
+        boolean isResolverOnly = !isAdminOrAgent && userContext.hasRole("ROLE_RESOLVER");
+
         Long effectiveRequesterId = criteria.requesterId();
         if (!isCurrentUserStaff()) {
             UserPrincipal principal = userContext.getCurrentUser()
@@ -345,11 +358,31 @@ public class TicketService {
                 criteria.createdTo(),
                 criteria.keyword()
         );
-        return ticketRepository.findAll(TicketSpecifications.withCriteria(enforced), pageable)
-                .map(this::toResponse);
+        Specification<Ticket> spec = TicketSpecifications.withCriteria(enforced);
+        if (isResolverOnly) {
+            UserPrincipal principal = userContext.getCurrentUser()
+                    .orElseThrow(() -> new BusinessException(ErrorCode.ACCESS_DENIED, "Authentication required"));
+            Long resolverUserId = principal.getId();
+            Long resolverDeptId = userRepository.findById(resolverUserId)
+                    .map(User::getDepartment)
+                    .flatMap(this::resolveDepartment)
+                    .map(Department::getId)
+                    .orElse(null);
+            spec = spec.and(TicketSpecifications.withResolverScope(resolverDeptId, resolverUserId));
+        }
+
+        return mapPageToResponses(ticketRepository.findAll(spec, pageable));
     }
 
     public TicketResponse toResponse(Ticket ticket) {
+        Department department = null;
+        if (departmentRepository != null && ticket.getDepartmentId() != null) {
+            department = departmentRepository.findById(ticket.getDepartmentId()).orElse(null);
+        }
+        return toResponse(ticket, department);
+    }
+
+    private TicketResponse toResponse(Ticket ticket, Department department) {
         boolean isStaff = isCurrentUserStaff();
 
         List<TicketCommentResponse> comments = List.of();
@@ -367,7 +400,82 @@ public class TicketService {
                     .toList();
         }
 
-        return TicketResponse.fromEntity(ticket, mapAttachments(ticket.getAttachments()), comments, links);
+        return TicketResponse.fromEntity(ticket, mapAttachments(ticket.getAttachments()), comments, links, department);
+    }
+
+    private Page<TicketResponse> mapPageToResponses(Page<Ticket> page) {
+        if (page.isEmpty()) {
+            return page.map(t -> toResponse(t, null));
+        }
+        Map<Long, Department> departmentsById = Map.of();
+        if (departmentRepository != null) {
+            Set<Long> deptIds = page.getContent().stream()
+                    .map(Ticket::getDepartmentId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+            if (!deptIds.isEmpty()) {
+                departmentsById = departmentRepository.findAllById(deptIds).stream()
+                        .collect(Collectors.toMap(Department::getId, Function.identity()));
+            }
+        }
+        final Map<Long, Department> deptMap = departmentsById;
+        return page.map(ticket -> toResponse(ticket,
+                ticket.getDepartmentId() != null ? deptMap.get(ticket.getDepartmentId()) : null));
+    }
+
+    private Optional<Department> resolveDepartment(String departmentRef) {
+        if (departmentRepository == null || departmentRef == null || departmentRef.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmed = departmentRef.trim();
+        Optional<Department> byCode = departmentRepository.findByCodeIgnoreCase(trimmed);
+        if (byCode.isPresent()) {
+            return byCode;
+        }
+        String aliasCode = resolveDepartmentAliasCode(trimmed);
+        if (aliasCode != null) {
+            Optional<Department> byAlias = departmentRepository.findByCodeIgnoreCase(aliasCode);
+            if (byAlias.isPresent()) {
+                return byAlias;
+            }
+        }
+        Optional<Department> byName = departmentRepository.findByNameIgnoreCase(trimmed);
+        if (byName.isPresent()) {
+            return byName;
+        }
+        String nameAliasCode = resolveDepartmentAliasFromName(trimmed);
+        if (nameAliasCode != null) {
+            Optional<Department> byNameAlias = departmentRepository.findByCodeIgnoreCase(nameAliasCode);
+            if (byNameAlias.isPresent()) {
+                return byNameAlias;
+            }
+            String secondaryAlias = resolveDepartmentAliasCode(nameAliasCode);
+            if (secondaryAlias != null) {
+                return departmentRepository.findByCodeIgnoreCase(secondaryAlias);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static String resolveDepartmentAliasCode(String value) {
+        return switch (value.toUpperCase(Locale.ROOT)) {
+            case "PLATFORM_ENGINEERING" -> "ENG_CORE";
+            case "ENG_CORE" -> "PLATFORM_ENGINEERING";
+            case "HR_FACILITIES" -> "HR_OPS";
+            case "HR_OPS" -> "HR_FACILITIES";
+            default -> null;
+        };
+    }
+
+    private static String resolveDepartmentAliasFromName(String value) {
+        String normalized = value.toLowerCase(Locale.ROOT);
+        if (normalized.equals("hr & facilities") || normalized.equals("hr operations")) {
+            return "HR_OPS";
+        }
+        if (normalized.equals("engineering / platform core")) {
+            return "ENG_CORE";
+        }
+        return null;
     }
 
     private boolean isCurrentUserStaff() {

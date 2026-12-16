@@ -72,14 +72,13 @@ export const AgentConsole: React.FC = () => {
         setOverrideCategory(details.recommendedCategory || details.category || 'REQUEST');
         setOverrideAffectedService(details.recommendedAffectedService || details.affectedService || '');
         setOverrideSubmissionType(details.recommendedType || ticket.submissionType);
-        if (details.recommendedDepartmentId) {
-          setOverrideDeptId(details.recommendedDepartmentId);
-        }
+        setOverrideDeptId(details.recommendedDepartmentId ?? '');
       } else {
         setOverridePriority(ticket.priority || 'P3');
         setOverrideCategory(ticket.category || 'REQUEST');
         setOverrideAffectedService(ticket.affectedService || '');
         setOverrideSubmissionType(ticket.submissionType);
+        setOverrideDeptId('');
       }
     } catch (err: any) {
       console.error('Failed to load triage details', err);
@@ -212,6 +211,9 @@ export const AgentConsole: React.FC = () => {
       );
       setNotification({ type: 'success', message: `Ticket ${selectedTicket.ticketNumber} successfully reassigned!` });
       setIsReassignModalOpen(false);
+      setReassignDeptId('');
+      setReassignTeam('');
+      setReassignUsername('');
       setReassignReason('');
       await loadData();
       if (selectedTicket) {
@@ -382,8 +384,13 @@ export const AgentConsole: React.FC = () => {
                     <div style={{ fontWeight: 600, fontSize: 'var(--fs-900)', marginBottom: 'var(--space-400)', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {ticket.title}
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 'var(--fs-750)', color: 'var(--text-muted)' }}>
-                      <span>{ticket.requesterName}</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-350)', flexWrap: 'wrap', fontSize: 'var(--fs-750)', color: 'var(--text-muted)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-300)', flexWrap: 'wrap' }}>
+                        <span className="badge badge-secondary">
+                          {ticket.departmentName || ticket.assignedTeam || 'Unassigned'}
+                        </span>
+                        <span>{ticket.requesterName}</span>
+                      </div>
                       <span>{new Date(ticket.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                     </div>
                   </button>
@@ -449,8 +456,16 @@ export const AgentConsole: React.FC = () => {
                   <span style={{ fontWeight: 600 }}>{selectedTicket.requesterName}</span>
                 </div>
                 <div>
-                  <span style={{ color: 'var(--text-muted)' }}>Department: </span>
-                  <span style={{ fontWeight: 600 }}>{selectedTicket.requesterDepartment}</span>
+                  <span style={{ color: 'var(--text-muted)' }}>Requester Dept: </span>
+                  <span style={{ fontWeight: 600 }}>{selectedTicket.requesterDepartment || 'Unspecified'}</span>
+                </div>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Assigned Dept: </span>
+                  <span style={{ fontWeight: 600 }}>{selectedTicket.departmentName || selectedTicket.assignedTeam || 'Unassigned'}</span>
+                </div>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Assigned Resolver: </span>
+                  <span style={{ fontWeight: 600 }}>{selectedTicket.assignedUserName || 'Unassigned'}</span>
                 </div>
                 <div>
                   <span style={{ color: 'var(--text-muted)' }}>Service: </span>

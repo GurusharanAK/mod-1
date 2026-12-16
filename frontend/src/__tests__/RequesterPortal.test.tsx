@@ -198,4 +198,81 @@ describe('RequesterPortal Component', () => {
       );
     });
   });
+
+  it('starts affectedArea and affectedService empty, resets them on submit, and shows assigned dept/resolver in detail modal', async () => {
+    const submitSpy = vi.spyOn(api, 'submitTicket').mockResolvedValueOnce({
+      id: 90,
+      ticketNumber: 'DOS-20261216-0090',
+      status: 'SUBMITTED',
+    });
+
+    render(<RequesterPortal />);
+
+    const areaInput = screen.getByLabelText(/affected area/i) as HTMLInputElement;
+    const serviceInput = screen.getByLabelText(/affected service/i) as HTMLInputElement;
+    expect(areaInput.value).toBe('');
+    expect(serviceInput.value).toBe('');
+
+    fireEvent.change(screen.getByLabelText(/title \/ summary/i), { target: { value: 'HR policy question' } });
+    fireEvent.change(areaInput, { target: { value: 'HR' } });
+    fireEvent.change(serviceInput, { target: { value: 'Policy Portal' } });
+    fireEvent.change(screen.getByLabelText(/detailed description/i), { target: { value: 'Need verification of travel policy.' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit ticket/i }));
+
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith('HR policy question', 'Need verification of travel policy.', 'BUG', 'HR', 'Policy Portal', []);
+    });
+    expect(areaInput.value).toBe('');
+    expect(serviceInput.value).toBe('');
+
+    // Verify departmentName and assignedUserName render in both list card and detail modal
+    vi.spyOn(api, 'getMyTickets').mockResolvedValueOnce({
+      content: [
+        {
+          id: 90,
+          ticketNumber: 'DOS-20261216-0090',
+          title: 'HR policy question',
+          description: 'Need verification of travel policy.',
+          submissionType: 'REQUEST',
+          status: 'ASSIGNED',
+          priority: 'P3',
+          departmentId: 5,
+          departmentCode: 'HR_OPS',
+          departmentName: 'HR Operations',
+          assignedUserName: 'Hannah HR',
+          slaAtRisk: false,
+          slaBreached: false,
+          createdAt: '2026-12-16T09:00:00Z',
+        } as any,
+      ],
+      totalElements: 1,
+      totalPages: 1,
+    });
+    vi.spyOn(api, 'getTicketDetail').mockResolvedValueOnce({
+      id: 90,
+      ticketNumber: 'DOS-20261216-0090',
+      title: 'HR policy question',
+      description: 'Need verification of travel policy.',
+      submissionType: 'REQUEST',
+      status: 'ASSIGNED',
+      priority: 'P3',
+      departmentId: 5,
+      departmentCode: 'HR_OPS',
+      departmentName: 'HR Operations',
+      assignedUserName: 'Hannah HR',
+      slaPausedTotalSeconds: 0,
+      attachments: [],
+      comments: [],
+    } as any);
+    vi.spyOn(api, 'getTicketHistory').mockResolvedValueOnce([]);
+
+    fireEvent.click(screen.getByRole('button', { name: /my submissions/i }));
+    const row = await screen.findByText('DOS-20261216-0090');
+    expect(screen.getByText(/HR Operations • Hannah HR/)).toBeInTheDocument();
+
+    fireEvent.click(row);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(/Assigned Department:\s*HR Operations/);
+    expect(dialog).toHaveTextContent(/Assigned Resolver:\s*Hannah HR/);
+  });
 });

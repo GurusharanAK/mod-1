@@ -44,11 +44,14 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Service orchestrating AI ticket triage (executing external LLM HTTP calls outside DB transactions),
@@ -61,6 +64,13 @@ public class TriageService {
 
     private static final Logger log = LoggerFactory.getLogger(TriageService.class);
     public static final String ASSIGNMENT_QUEUE = "queue:assignment:dispatch";
+
+    private static final Map<String, String> DEPARTMENT_CODE_ALIASES = Map.of(
+            "ENG_CORE", "PLATFORM_ENGINEERING",
+            "PLATFORM_ENGINEERING", "ENG_CORE",
+            "HR_OPS", "HR_FACILITIES",
+            "HR_FACILITIES", "HR_OPS"
+    );
 
     private final TicketRepository ticketRepository;
     private final DepartmentRepository departmentRepository;
@@ -296,15 +306,42 @@ public class TriageService {
         }
 
         List<Department> allowedDepartments = departmentRepository.findByIsActiveTrue();
-        Department recommendedDept = departmentRepository.findByCodeIgnoreCase(result.recommendedDepartmentCode())
-                .orElse(allowedDepartments.isEmpty() ? null : allowedDepartments.get(0));
+        RoutingRule matchedRoutingRule = evaluateRoutingRules(ticket, result);
+
+        Department recommendedDept;
+        if (matchedRoutingRule != null) {
+            recommendedDept = matchedRoutingRule.getTargetDepartment();
+            log.info("Deterministic routing rule [{}] matched ticket [{}]; assigning target department [{}]",
+                    matchedRoutingRule.getRuleName(), ticket.getTicketNumber(), recommendedDept.getCode());
+        } else {
+            recommendedDept = resolveActiveDepartment(result.recommendedDepartmentCode(), allowedDepartments)
+                    .orElse(null);
+        }
+
         if (recommendedDept == null) {
-            transitionInternal(ticket, TicketStatus.MANUAL_TRIAGE, null, "AI_WORKER", "No matching department found");
+            log.warn("AI recommended department '{}' did not match any active department for ticket [{}]; routing to MANUAL_TRIAGE",
+                    result.recommendedDepartmentCode(), ticket.getTicketNumber());
+            transitionInternal(ticket, TicketStatus.MANUAL_TRIAGE, null, "AI_WORKER",
+                    "No matching active department found for code: " + result.recommendedDepartmentCode());
+            recordAudit(ticket, "AI_TRIAGE_FAILED", "AI_WORKER", "SYSTEM",
+                    Map.of("reason", "unmatched_department",
+                            "recommendedDepartment", result.recommendedDepartmentCode() != null ? result.recommendedDepartmentCode() : ""));
+            notifyEvent("MANUAL_TRIAGE_REQUIRED", ticket,
+                    "Manual triage required for " + ticket.getTicketNumber(),
+                    "Recommended department '" + result.recommendedDepartmentCode() + "' is not an active department.");
+            ticketRepository.save(ticket);
             return null;
         }
 
         BigDecimal threshold = resolveConfidenceThreshold();
-        boolean isHighConfidence = result.confidenceScore().compareTo(threshold) >= 0;
+        boolean isHighConfidence = matchedRoutingRule != null
+                || result.confidenceScore().compareTo(threshold) >= 0;
+
+        String effectiveRationale = matchedRoutingRule != null
+                ? ((result.rationale() != null && !result.rationale().isBlank())
+                        ? result.rationale() + " [Routing rule applied: " + matchedRoutingRule.getRuleName() + "]"
+                        : "Deterministic routing rule applied: " + matchedRoutingRule.getRuleName())
+                : result.rationale();
 
         TicketAiTriage triage = new TicketAiTriage(
                 ticket,
@@ -314,7 +351,7 @@ public class TriageService {
                 recommendedDept,
                 result.recommendedPriority(),
                 result.confidenceScore(),
-                result.rationale(),
+                effectiveRationale,
                 toJson(result.extractedSymptoms()),
                 toJson(result.urgencyIndicators()),
                 toJson(result.keywords()),
@@ -332,7 +369,9 @@ public class TriageService {
             ticket.setAffectedService(result.affectedService());
             ticket.setPriority(result.recommendedPriority());
             ticket = transitionInternal(ticket, TicketStatus.CLASSIFIED, null, "AI_WORKER",
-                    "AI auto-classification completed");
+                    matchedRoutingRule != null
+                            ? "Deterministic routing rule applied: " + matchedRoutingRule.getRuleName()
+                            : "AI auto-classification completed");
 
             boolean slaApplied = slaCalculationService.applySlaToTicketIfAvailable(ticket);
             if (!slaApplied) {
@@ -357,10 +396,149 @@ public class TriageService {
         }
 
         ticketRepository.save(ticket);
-        recordAudit(ticket, "AI_TRIAGE_COMPLETED", "AI_WORKER", "SYSTEM",
-                Map.of("status", ticket.getStatus().name(), "confidence", result.confidenceScore(),
-                        "department", recommendedDept.getCode(), "priority", result.recommendedPriority().name()));
+        Map<String, Object> auditDetails = new LinkedHashMap<>();
+        auditDetails.put("status", ticket.getStatus().name());
+        auditDetails.put("confidence", result.confidenceScore());
+        auditDetails.put("department", recommendedDept.getCode());
+        auditDetails.put("priority", result.recommendedPriority().name());
+        if (matchedRoutingRule != null) {
+            auditDetails.put("routingRule", matchedRoutingRule.getRuleName());
+        }
+        recordAudit(ticket, "AI_TRIAGE_COMPLETED", "AI_WORKER", "SYSTEM", auditDetails);
         return triage;
+    }
+
+    private Optional<Department> resolveActiveDepartment(String recommendedCode, List<Department> allowedDepartments) {
+        if (recommendedCode == null || recommendedCode.isBlank()) {
+            return Optional.empty();
+        }
+        String candidate = recommendedCode.trim();
+        String alias = DEPARTMENT_CODE_ALIASES.get(candidate.toUpperCase(Locale.ROOT));
+
+        if (allowedDepartments != null && !allowedDepartments.isEmpty()) {
+            Optional<Department> exact = allowedDepartments.stream()
+                    .filter(d -> d != null && d.isActive() && d.getCode() != null && d.getCode().equalsIgnoreCase(candidate))
+                    .findFirst();
+            if (exact.isPresent()) {
+                return exact;
+            }
+            if (alias != null) {
+                Optional<Department> aliasMatch = allowedDepartments.stream()
+                        .filter(d -> d != null && d.isActive() && d.getCode() != null && d.getCode().equalsIgnoreCase(alias))
+                        .findFirst();
+                if (aliasMatch.isPresent()) {
+                    return aliasMatch;
+                }
+            }
+        }
+
+        Optional<Department> repoExact = departmentRepository.findByCodeIgnoreCase(candidate)
+                .filter(Department::isActive);
+        if (repoExact.isPresent()) {
+            return repoExact;
+        }
+        if (alias != null) {
+            return departmentRepository.findByCodeIgnoreCase(alias)
+                    .filter(Department::isActive);
+        }
+        return Optional.empty();
+    }
+
+    private RoutingRule evaluateRoutingRules(Ticket ticket, TriageClassificationResult result) {
+        if (routingRuleRepository == null || ticket == null) {
+            return null;
+        }
+        List<RoutingRule> activeRules = routingRuleRepository.findByActiveTrueOrderByPriorityOrderAsc();
+        if (activeRules == null || activeRules.isEmpty()) {
+            return null;
+        }
+
+        String categoryContext = joinNonBlank(
+                ticket.getCategory(),
+                result != null ? result.category() : null,
+                ticket.getAffectedService(),
+                result != null ? result.affectedService() : null,
+                ticket.getTitle(),
+                ticket.getDescription()
+        );
+        String fullText = joinNonBlank(
+                ticket.getTitle(),
+                ticket.getDescription(),
+                ticket.getCategory(),
+                ticket.getAffectedService(),
+                result != null ? result.category() : null,
+                result != null ? result.affectedService() : null
+        );
+
+        for (RoutingRule rule : activeRules) {
+            if (rule == null || !rule.isActive()
+                    || rule.getTargetDepartment() == null
+                    || !rule.getTargetDepartment().isActive()) {
+                continue;
+            }
+            String catPattern = rule.getCategoryPattern() != null ? rule.getCategoryPattern().trim() : "";
+            String kwPattern = rule.getKeywordPattern() != null ? rule.getKeywordPattern().trim() : "";
+
+            boolean isWildcardCat = catPattern.isBlank()
+                    || "*".equals(catPattern)
+                    || "ALL".equalsIgnoreCase(catPattern);
+            boolean hasKeywords = !kwPattern.isBlank();
+
+            boolean catMatched = !isWildcardCat && matchesAnyPatternToken(catPattern, categoryContext);
+            boolean kwMatched = hasKeywords && matchesAnyPatternToken(kwPattern, fullText);
+
+            boolean matched;
+            if (isWildcardCat && hasKeywords) {
+                matched = kwMatched;
+            } else if (!isWildcardCat && !hasKeywords) {
+                matched = catMatched;
+            } else if (isWildcardCat) {
+                matched = true;
+            } else {
+                matched = catMatched || kwMatched;
+            }
+
+            if (matched) {
+                return rule;
+            }
+        }
+        return null;
+    }
+
+    private boolean matchesAnyPatternToken(String patternSpec, String text) {
+        if (patternSpec == null || patternSpec.isBlank() || text == null || text.isBlank()) {
+            return false;
+        }
+        String lowerText = text.toLowerCase(Locale.ROOT);
+        String[] tokens = patternSpec.split("[,|;]");
+        for (String rawToken : tokens) {
+            String token = rawToken.trim().toLowerCase(Locale.ROOT);
+            if (token.isEmpty()) {
+                continue;
+            }
+            if (token.length() <= 3 && token.matches("[a-z0-9]+")) {
+                Pattern boundary = Pattern.compile("(?<![a-z0-9])" + Pattern.quote(token) + "(?![a-z0-9])");
+                if (boundary.matcher(lowerText).find()) {
+                    return true;
+                }
+            } else if (lowerText.contains(token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String joinNonBlank(String... parts) {
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p != null && !p.isBlank()) {
+                if (sb.length() > 0) {
+                    sb.append(' ');
+                }
+                sb.append(p.trim());
+            }
+        }
+        return sb.toString();
     }
 
     @Transactional(readOnly = true)

@@ -1,5 +1,6 @@
 package com.org.dos.support.common.config;
 
+import com.org.dos.support.admin.model.SystemConfiguration;
 import com.org.dos.support.admin.repository.SystemConfigurationRepository;
 import com.org.dos.support.auth.model.Role;
 import com.org.dos.support.auth.model.User;
@@ -19,6 +20,7 @@ import org.springframework.mock.env.MockEnvironment;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -160,6 +162,84 @@ class DataSeederTest {
                         && "INFOSEC005".equals(u.getFullName())
                         && "infosec005@dos.local".equals(u.getEmail())
                         && "INFOSEC".equals(u.getDepartment())));
+    }
+
+    @Test
+    @DisplayName("Seeds canonical department codes aligned with V2__seed_initial_data.sql (ENG_CORE, HR_OPS)")
+    void testDataSeederSeedsCanonicalDepartmentCodes() {
+        MockEnvironment prodEnv = new MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+
+        when(departmentRepository.count()).thenReturn(0L);
+        when(businessCalendarRepository.count()).thenReturn(1L);
+        when(systemConfigurationRepository.count()).thenReturn(1L);
+
+        DataSeeder seeder = new DataSeeder(
+                userRepository, departmentRepository, businessCalendarRepository,
+                slaPolicyRepository, slaPolicyTargetRepository, systemConfigurationRepository,
+                passwordEncoder, prodEnv);
+
+        seeder.run();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<Department>> deptCaptor = ArgumentCaptor.forClass(List.class);
+        verify(departmentRepository).saveAll(deptCaptor.capture());
+
+        List<String> codes = deptCaptor.getValue().stream().map(Department::getCode).toList();
+        assertEquals(List.of("IT_SUPPORT", "DEVOPS_INFRA", "ENG_CORE", "INFOSEC", "HR_OPS"), codes);
+    }
+
+    @Test
+    @DisplayName("Seeds ai.triage.provider from dos.ai.provider and updates SYSTEM_SEED row without overwriting admin edits")
+    void testDataSeederRespectsDosAiProviderAndPreservesAdminOverride() {
+        // 1. Missing row + dos.ai.provider=gemini -> inserts GEMINI with SYSTEM_SEED
+        MockEnvironment geminiEnv = new MockEnvironment().withProperty("dos.ai.provider", "gemini");
+        geminiEnv.setActiveProfiles("prod");
+        when(departmentRepository.count()).thenReturn(1L);
+        when(businessCalendarRepository.count()).thenReturn(1L);
+        when(systemConfigurationRepository.count()).thenReturn(1L);
+        when(systemConfigurationRepository.findByConfigKey("ai.triage.provider")).thenReturn(Optional.empty());
+        when(systemConfigurationRepository.findByConfigKey("ai.triage.sla-doc-max-chars")).thenReturn(Optional.empty());
+
+        DataSeeder seeder = new DataSeeder(
+                userRepository, departmentRepository, businessCalendarRepository,
+                slaPolicyRepository, slaPolicyTargetRepository, systemConfigurationRepository,
+                passwordEncoder, geminiEnv);
+        seeder.run();
+
+        ArgumentCaptor<SystemConfiguration> insertCaptor = ArgumentCaptor.forClass(SystemConfiguration.class);
+        verify(systemConfigurationRepository, atLeastOnce()).save(insertCaptor.capture());
+        SystemConfiguration insertedProvider = insertCaptor.getAllValues().stream()
+                .filter(c -> "ai.triage.provider".equals(c.getConfigKey()))
+                .findFirst().orElseThrow();
+        assertEquals("GEMINI", insertedProvider.getConfigValue());
+        assertEquals("SYSTEM_SEED", insertedProvider.getUpdatedBy());
+
+        // 2. Existing SYSTEM_SEED CLAUDE row + dos.ai.provider=GEMINI -> updates to GEMINI
+        reset(systemConfigurationRepository);
+        when(systemConfigurationRepository.count()).thenReturn(1L);
+        SystemConfiguration seededClaude = new SystemConfiguration(
+                "ai.triage.provider", "CLAUDE", "STRING", "Active AI triage provider", "SYSTEM_SEED");
+        when(systemConfigurationRepository.findByConfigKey("ai.triage.provider")).thenReturn(Optional.of(seededClaude));
+        when(systemConfigurationRepository.findByConfigKey("ai.triage.sla-doc-max-chars")).thenReturn(Optional.of(
+                new SystemConfiguration("ai.triage.sla-doc-max-chars", "12000", "INTEGER", "max", "SYSTEM_SEED")));
+
+        seeder.run();
+        assertEquals("GEMINI", seededClaude.getConfigValue());
+        verify(systemConfigurationRepository).save(seededClaude);
+
+        // 3. Existing admin-edited CLAUDE row + dos.ai.provider=GEMINI -> NEVER overwritten
+        reset(systemConfigurationRepository);
+        when(systemConfigurationRepository.count()).thenReturn(1L);
+        SystemConfiguration adminClaude = new SystemConfiguration(
+                "ai.triage.provider", "CLAUDE", "STRING", "Active AI triage provider", "admin");
+        when(systemConfigurationRepository.findByConfigKey("ai.triage.provider")).thenReturn(Optional.of(adminClaude));
+        when(systemConfigurationRepository.findByConfigKey("ai.triage.sla-doc-max-chars")).thenReturn(Optional.of(
+                new SystemConfiguration("ai.triage.sla-doc-max-chars", "12000", "INTEGER", "max", "SYSTEM_SEED")));
+
+        seeder.run();
+        assertEquals("CLAUDE", adminClaude.getConfigValue());
+        verify(systemConfigurationRepository, never()).save(adminClaude);
     }
 }
 

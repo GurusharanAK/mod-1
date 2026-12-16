@@ -4,6 +4,7 @@ import com.org.dos.support.ticket.model.Ticket;
 import com.org.dos.support.ticket.model.TicketPriority;
 import com.org.dos.support.ticket.model.TicketStatus;
 import com.org.dos.support.ticket.model.TicketType;
+import com.org.dos.support.triage.model.Department;
 
 import java.time.Instant;
 import java.util.List;
@@ -24,6 +25,9 @@ public record TicketResponse(
         String category,
         String affectedService,
         RequesterInfoResponse requester,
+        Long departmentId,
+        String departmentCode,
+        String departmentName,
         String assignedTeam,
         Long assignedUserId,
         String assignedUserName,
@@ -44,8 +48,50 @@ public record TicketResponse(
         Instant createdAt,
         Instant updatedAt
 ) {
+    public TicketResponse(
+            Long id,
+            String ticketNumber,
+            Integer version,
+            String title,
+            String description,
+            TicketType submissionType,
+            TicketStatus status,
+            TicketPriority priority,
+            String category,
+            String affectedService,
+            RequesterInfoResponse requester,
+            String assignedTeam,
+            Long assignedUserId,
+            String assignedUserName,
+            boolean slaAtRisk,
+            boolean slaBreached,
+            Instant responseDeadline,
+            Instant resolutionDeadline,
+            Instant firstRespondedAt,
+            Instant resolvedAt,
+            Instant closedAt,
+            long slaPausedTotalSeconds,
+            String resolutionSummary,
+            String rootCauseCategory,
+            String duplicateOfTicketNumber,
+            List<AttachmentResponse> attachments,
+            List<TicketCommentResponse> comments,
+            List<IntegrationLinkSummaryResponse> integrationLinks,
+            Instant createdAt,
+            Instant updatedAt) {
+        this(id, ticketNumber, version, title, description, submissionType, status, priority, category,
+                affectedService, requester, null, null, null, assignedTeam, assignedUserId, assignedUserName,
+                slaAtRisk, slaBreached, responseDeadline, resolutionDeadline, firstRespondedAt, resolvedAt,
+                closedAt, slaPausedTotalSeconds, resolutionSummary, rootCauseCategory, duplicateOfTicketNumber,
+                attachments, comments, integrationLinks, createdAt, updatedAt);
+    }
+
     public static TicketResponse fromEntity(Ticket ticket, List<AttachmentResponse> attachments) {
-        return fromEntity(ticket, attachments, List.of(), List.of());
+        return fromEntity(ticket, attachments, List.of(), List.of(), null);
+    }
+
+    public static TicketResponse fromEntity(Ticket ticket, List<AttachmentResponse> attachments, Department department) {
+        return fromEntity(ticket, attachments, List.of(), List.of(), department);
     }
 
     public static TicketResponse fromEntity(
@@ -53,6 +99,21 @@ public record TicketResponse(
             List<AttachmentResponse> attachments,
             List<TicketCommentResponse> comments,
             List<IntegrationLinkSummaryResponse> integrationLinks) {
+        return fromEntity(ticket, attachments, comments, integrationLinks, null);
+    }
+
+    public static TicketResponse fromEntity(
+            Ticket ticket,
+            List<AttachmentResponse> attachments,
+            List<TicketCommentResponse> comments,
+            List<IntegrationLinkSummaryResponse> integrationLinks,
+            Department department) {
+        Long deptId = ticket.getDepartmentId();
+        String deptCode = department != null ? department.getCode() : null;
+        String deptName = department != null
+                ? department.getName()
+                : (deptId != null ? ticket.getAssignedTeam() : null);
+
         return new TicketResponse(
                 ticket.getId(),
                 ticket.getTicketNumber(),
@@ -65,6 +126,9 @@ public record TicketResponse(
                 ticket.getCategory(),
                 ticket.getAffectedService(),
                 RequesterInfoResponse.fromTicket(ticket),
+                deptId,
+                deptCode,
+                deptName,
                 ticket.getAssignedTeam(),
                 ticket.getAssignedUser() != null ? ticket.getAssignedUser().getId() : null,
                 ticket.getAssignedUserName(),

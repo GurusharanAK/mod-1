@@ -296,8 +296,8 @@ export class ApiService {
       title,
       description,
       submissionType,
-      category: affectedArea,
-      affectedService,
+      category: affectedArea?.trim() || undefined,
+      affectedService: affectedService?.trim() || undefined,
     };
 
     if (files.length > 0) {
@@ -341,6 +341,9 @@ export class ApiService {
       requesterLocation: raw.requesterLocation ?? req?.location ?? '',
       requesterManager: raw.requesterManager ?? req?.manager,
       requesterContactPhone: raw.requesterContactPhone ?? req?.contactPhone,
+      departmentId: raw.departmentId ?? null,
+      departmentCode: raw.departmentCode ?? null,
+      departmentName: raw.departmentName ?? null,
       comments: Array.isArray(raw.comments)
         ? raw.comments.map((c: any) => this.normalizeComment(c))
         : raw.comments,

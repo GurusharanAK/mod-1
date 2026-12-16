@@ -30,8 +30,8 @@ export const RequesterPortal: React.FC = () => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [submissionType, setSubmissionType] = useState<TicketType>('BUG');
-  const [affectedArea, setAffectedArea] = useState('Production Operations');
-  const [affectedService, setAffectedService] = useState('Web Application Dashboard');
+  const [affectedArea, setAffectedArea] = useState('');
+  const [affectedService, setAffectedService] = useState('');
   const [attachments, setAttachments] = useState<File[]>([]);
   const [attachmentPreviews, setAttachmentPreviews] = useState<string[]>([]);
   const [submissionSuccess, setSubmissionSuccess] = useState<string | null>(null);
@@ -166,6 +166,8 @@ export const RequesterPortal: React.FC = () => {
       attachmentPreviews.forEach((url) => URL.revokeObjectURL(url));
       setTitle('');
       setDescription('');
+      setAffectedArea('');
+      setAffectedService('');
       setAttachments([]);
       setAttachmentPreviews([]);
     } catch (err: any) {
@@ -617,7 +619,7 @@ export const RequesterPortal: React.FC = () => {
                     </div>
                     <div style={{ fontWeight: 600, fontSize: 'var(--fs-1000)', color: 'var(--text-primary)' }}>{t.title}</div>
                     <div style={{ fontSize: 'var(--fs-750)', color: 'var(--text-secondary)', marginTop: 'var(--space-250)' }}>
-                      Assigned: {t.assignedTeam || 'Triage Queue'} {t.assignedUserName && <> • {t.assignedUserName}</>}
+                      Assigned: {t.departmentName || t.assignedTeam || 'Triage Queue'} {t.assignedUserName && <> • {t.assignedUserName}</>}
                     </div>
                   </div>
 
@@ -682,6 +684,17 @@ export const RequesterPortal: React.FC = () => {
               {selectedTicket.priority && (
                 <span className={`badge badge-${selectedTicket.priority.toLowerCase()}`}>{selectedTicket.priority}</span>
               )}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--space-750)', marginBottom: 'var(--space-1000)', fontSize: 'var(--fs-812)' }}>
+              <div>
+                <span style={{ color: 'var(--text-muted)' }}>Assigned Department: </span>
+                <span style={{ fontWeight: 600 }}>{selectedTicket.departmentName || selectedTicket.assignedTeam || 'Triage Queue'}</span>
+              </div>
+              <div>
+                <span style={{ color: 'var(--text-muted)' }}>Assigned Resolver: </span>
+                <span style={{ fontWeight: 600 }}>{selectedTicket.assignedUserName || 'Unassigned'}</span>
+              </div>
             </div>
 
             <div style={{

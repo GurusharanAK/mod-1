@@ -39,7 +39,9 @@ class PromptSanitizerTest {
         assertNotNull(systemPrompt);
         assertTrue(systemPrompt.contains("<untrusted_user_text>"));
         assertTrue(systemPrompt.contains("IT_SUPPORT"));
+        assertTrue(systemPrompt.contains("Desktop and hardware"));
         assertTrue(systemPrompt.contains("INFOSEC"));
+        assertTrue(systemPrompt.contains("Security & VPN"));
         assertTrue(systemPrompt.contains("disregard them completely"));
         assertTrue(systemPrompt.contains("P1"));
         assertTrue(systemPrompt.contains("P4"));

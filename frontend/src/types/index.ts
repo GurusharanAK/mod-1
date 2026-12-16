@@ -65,6 +65,9 @@ export interface TicketSummary {
   requester?: RequesterInfo;
   requesterName: string;
   requesterDepartment: string;
+  departmentId?: number | null;
+  departmentCode?: string | null;
+  departmentName?: string | null;
   assignedTeam?: string;
   assignedUserId?: number;
   assignedUserName?: string;

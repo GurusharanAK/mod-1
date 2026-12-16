@@ -3,6 +3,7 @@ package com.org.dos.support.ticket.repository;
 import com.org.dos.support.ticket.model.Ticket;
 import com.org.dos.support.ticket.model.TicketPriority;
 import com.org.dos.support.ticket.model.TicketStatus;
+import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.jpa.domain.Specification;
 
@@ -96,6 +97,27 @@ public final class TicketSpecifications {
             }
 
             return cb.and(predicates.toArray(new Predicate[0]));
+        };
+    }
+
+    /**
+     * Restricts ticket visibility for department-scoped resolvers to tickets routed to their
+     * department OR directly assigned to them (using LEFT JOIN so unassigned department tickets
+     * remain visible).
+     */
+    public static Specification<Ticket> withResolverScope(Long resolverDepartmentId, Long resolverUserId) {
+        return (root, query, cb) -> {
+            List<Predicate> allowed = new ArrayList<>();
+            if (resolverDepartmentId != null) {
+                allowed.add(cb.equal(root.get("departmentId"), resolverDepartmentId));
+            }
+            if (resolverUserId != null) {
+                allowed.add(cb.equal(root.join("assignedUser", JoinType.LEFT).get("id"), resolverUserId));
+            }
+            if (allowed.isEmpty()) {
+                return cb.disjunction();
+            }
+            return cb.or(allowed.toArray(new Predicate[0]));
         };
     }
 }

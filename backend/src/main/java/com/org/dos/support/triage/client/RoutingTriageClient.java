@@ -43,12 +43,14 @@ public class RoutingTriageClient implements TriageClient {
 
     @Override
     public TriageClassificationResult classify(Ticket ticket, List<Department> allowedDepartments) {
-        return resolveDelegate().classify(ticket, allowedDepartments);
+        TriageClient delegate = resolveAndLogDelegate(ticket);
+        return delegate.classify(ticket, allowedDepartments);
     }
 
     @Override
     public TriageClassificationResult classify(Ticket ticket, List<Department> allowedDepartments, String systemPrompt) {
-        return resolveDelegate().classify(ticket, allowedDepartments, systemPrompt);
+        TriageClient delegate = resolveAndLogDelegate(ticket);
+        return delegate.classify(ticket, allowedDepartments, systemPrompt);
     }
 
     @Override
@@ -66,6 +68,20 @@ public class RoutingTriageClient implements TriageClient {
         }
         log.warn("Unsupported ai.triage.provider value '{}'; falling back to default '{}'", configured, defaultProvider);
         return defaultProvider;
+    }
+
+    private TriageClient resolveAndLogDelegate(Ticket ticket) {
+        String provider = getActiveProviderName();
+        TriageClient delegate = "GEMINI".equals(provider) ? geminiClient : claudeClient;
+        String modelVersion = delegate.getModelVersion();
+        String ticketRef = ticket != null && ticket.getTicketNumber() != null ? ticket.getTicketNumber() : "unknown";
+        log.info("Routing AI triage for ticket [{}] using active provider [{}] (model={})",
+                ticketRef, provider, modelVersion);
+        if (modelVersion != null && modelVersion.startsWith("dos-fallback-")) {
+            log.warn("Active AI triage provider [{}] has no API key configured; falling back to local rule-based classifier [{}] for ticket [{}]",
+                    provider, modelVersion, ticketRef);
+        }
+        return delegate;
     }
 
     private TriageClient resolveDelegate() {

@@ -254,4 +254,58 @@ describe('ApiService Axios Interceptors & Automatic Token Refresh', () => {
       { headers: { 'If-Match': '"3"' } }
     );
   });
+
+  it('normalizes departmentId, departmentCode, and departmentName on tickets', async () => {
+    const service = new ApiService(mockAxiosInstance);
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: {
+        content: [
+          {
+            id: 77,
+            ticketNumber: 'DOS-20261216-0077',
+            title: 'HR Policy Check',
+            description: 'Need policy verification',
+            submissionType: 'REQUEST',
+            status: 'ASSIGNED',
+            departmentId: 5,
+            departmentCode: 'HR_OPS',
+            departmentName: 'HR Operations',
+            assignedTeam: 'HR Operations',
+            requester: {
+              empId: 'EMP-001',
+              name: 'Dana Administrator',
+              email: 'dana@dos.local',
+              department: 'IT Operations',
+              location: 'HQ',
+            },
+            slaAtRisk: false,
+            slaBreached: false,
+            createdAt: '2026-12-16T09:00:00Z',
+          },
+          {
+            id: 78,
+            ticketNumber: 'DOS-20261216-0078',
+            title: 'Untriaged ticket',
+            description: 'Pending triage',
+            submissionType: 'OTHER',
+            status: 'SUBMITTED',
+            slaAtRisk: false,
+            slaBreached: false,
+            createdAt: '2026-12-16T09:05:00Z',
+          },
+        ],
+        totalElements: 2,
+        totalPages: 1,
+      },
+    });
+
+    const result = await service.getTickets();
+    expect(result.content[0].departmentId).toBe(5);
+    expect(result.content[0].departmentCode).toBe('HR_OPS');
+    expect(result.content[0].departmentName).toBe('HR Operations');
+    expect(result.content[0].requesterDepartment).toBe('IT Operations');
+    expect(result.content[1].departmentId).toBeNull();
+    expect(result.content[1].departmentCode).toBeNull();
+    expect(result.content[1].departmentName).toBeNull();
+  });
 });

@@ -83,11 +83,11 @@ public class DataSeeder implements CommandLineRunner {
         }
         log.info("Seeding initial resolver departments (FR-07, OQ-03)...");
         departmentRepository.saveAll(java.util.List.of(
-                new com.org.dos.support.triage.model.Department("IT_SUPPORT", "IT Support", "General desktop, hardware, office software, and network support"),
-                new com.org.dos.support.triage.model.Department("DEVOPS_INFRA", "DevOps & Cloud Infrastructure", "Cloud platforms, servers, databases, and CI/CD pipelines"),
-                new com.org.dos.support.triage.model.Department("PLATFORM_ENGINEERING", "Engineering / Platform Core", "Core backend APIs, microservices, and web applications"),
-                new com.org.dos.support.triage.model.Department("INFOSEC", "Information Security", "Security alerts, access controls, compliance, and VPN authentication"),
-                new com.org.dos.support.triage.model.Department("HR_FACILITIES", "HR & Facilities", "Employee onboarding, physical office access, and facilities")
+                new com.org.dos.support.triage.model.Department("IT_SUPPORT", "IT Support", "Hardware, desktop, software licenses and workplace support"),
+                new com.org.dos.support.triage.model.Department("DEVOPS_INFRA", "DevOps & Cloud Infrastructure", "CI/CD, Cloud, Kubernetes, Redis, and network services"),
+                new com.org.dos.support.triage.model.Department("ENG_CORE", "Engineering / Platform Core", "Core applications, APIs, microservices and product bugs"),
+                new com.org.dos.support.triage.model.Department("INFOSEC", "Information Security", "Security incidents, access control reviews and vulnerability remediation"),
+                new com.org.dos.support.triage.model.Department("HR_OPS", "HR Operations", "Employee onboarding, HR systems, company policies and organizational queries")
         ));
         log.info("Successfully seeded 5 resolver departments.");
     }
@@ -138,10 +138,47 @@ public class DataSeeder implements CommandLineRunner {
             ));
             log.info("Successfully seeded system runtime configurations.");
         }
-        seedConfigIfMissing("ai.triage.provider", "CLAUDE", "STRING",
-                "Active AI triage provider: CLAUDE or GEMINI");
+        seedAiProviderConfiguration();
         seedConfigIfMissing("ai.triage.sla-doc-max-chars", "12000", "INTEGER",
                 "Maximum characters from active SLA policy document injected into AI triage prompt");
+    }
+
+    private void seedAiProviderConfiguration() {
+        String rawEnvProvider = environment != null ? environment.getProperty("dos.ai.provider") : null;
+        String resolvedProvider = normalizeAiProvider(rawEnvProvider, "CLAUDE");
+
+        var existingOpt = systemConfigurationRepository.findByConfigKey("ai.triage.provider");
+        if (existingOpt.isEmpty()) {
+            systemConfigurationRepository.save(
+                    new com.org.dos.support.admin.model.SystemConfiguration(
+                            "ai.triage.provider",
+                            resolvedProvider,
+                            "STRING",
+                            "Active AI triage provider: CLAUDE or GEMINI",
+                            "SYSTEM_SEED"));
+            log.info("Seeded ai.triage.provider='{}' (source=dos.ai.provider/default).", resolvedProvider);
+            return;
+        }
+
+        com.org.dos.support.admin.model.SystemConfiguration existing = existingOpt.get();
+        if ("SYSTEM_SEED".equalsIgnoreCase(existing.getUpdatedBy())
+                && rawEnvProvider != null && !rawEnvProvider.isBlank()) {
+            if (!resolvedProvider.equalsIgnoreCase(existing.getConfigValue())) {
+                log.info("Updating SYSTEM_SEED ai.triage.provider from '{}' to '{}' to match dos.ai.provider.",
+                        existing.getConfigValue(), resolvedProvider);
+                existing.setConfigValue(resolvedProvider);
+                existing.setUpdatedAt(java.time.Instant.now());
+                systemConfigurationRepository.save(existing);
+            }
+        }
+    }
+
+    private String normalizeAiProvider(String candidate, String fallback) {
+        if (candidate == null || candidate.isBlank()) {
+            return fallback;
+        }
+        String upper = candidate.trim().toUpperCase(Locale.ROOT);
+        return ("GEMINI".equals(upper) || "CLAUDE".equals(upper)) ? upper : fallback;
     }
 
     private void seedConfigIfMissing(String key, String value, String type, String description) {

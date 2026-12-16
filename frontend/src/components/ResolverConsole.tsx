@@ -354,9 +354,14 @@ export const ResolverConsole: React.FC = () => {
       {/* Header bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-1000)', marginBottom: 'var(--space-1500)' }}>
         <div>
-          <h1 style={{ fontSize: 'var(--fs-1750)', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-750)' }}>
+          <h1 style={{ fontSize: 'var(--fs-1750)', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-750)', flexWrap: 'wrap' }}>
             <Wrench color="var(--primary)" size={26} />
-            Resolver Workstation &bull; Engineering Execution
+            <span>Resolver Workstation &bull; Engineering Execution</span>
+            {user?.department && (
+              <span className="badge badge-info" style={{ fontSize: 'var(--fs-750)' }}>
+                Dept: {user.department}
+              </span>
+            )}
           </h1>
           <p style={{ color: 'var(--text-secondary)', margin: 'var(--space-250) 0 0 0', fontSize: 'var(--fs-875)' }}>
             Manage assigned incidents, track SLA countdowns, pause/resume timelines, and link bugs to Jira &amp; Azure DevOps.
@@ -406,6 +411,7 @@ export const ResolverConsole: React.FC = () => {
           >
             <option value="ACTIVE">Active Workload</option>
             <option value="ALL">All Statuses</option>
+            <option value="ASSIGNMENT_PENDING">Assignment Pending</option>
             <option value="ASSIGNED">Assigned</option>
             <option value="IN_PROGRESS">In Progress</option>
             <option value="PENDING_REQUESTER">Pending Requester</option>
@@ -499,6 +505,9 @@ export const ResolverConsole: React.FC = () => {
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-350)', flexWrap: 'wrap', fontSize: 'var(--fs-750)', color: 'var(--text-muted)' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-300)', flexWrap: 'wrap' }}>
                           <span className="badge badge-secondary">{ticket.status}</span>
+                          <span className="badge badge-secondary">
+                            {ticket.departmentName || ticket.assignedTeam || 'Unassigned'}
+                          </span>
                           {ownedByYou ? (
                             <span className="badge badge-success">Owned by You</span>
                           ) : ticket.assignedUserName ? (
@@ -698,7 +707,7 @@ export const ResolverConsole: React.FC = () => {
                 <div><span style={{ color: 'var(--text-muted)' }}>Requester: </span><b>{ticketDetail.requesterName}</b> ({ticketDetail.requesterEmpId})</div>
                 <div><span style={{ color: 'var(--text-muted)' }}>Email: </span><b>{ticketDetail.requesterEmail}</b></div>
                 <div><span style={{ color: 'var(--text-muted)' }}>Location: </span><b>{ticketDetail.requesterLocation}</b></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Team: </span><b>{ticketDetail.assignedTeam || 'Unassigned'}</b></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Department / Team: </span><b>{ticketDetail.departmentName || ticketDetail.assignedTeam || 'Unassigned'}</b></div>
                 {ticketDetail.requesterContactPhone && (
                   <div><span style={{ color: 'var(--text-muted)' }}>Phone: </span><b>{ticketDetail.requesterContactPhone}</b></div>
                 )}

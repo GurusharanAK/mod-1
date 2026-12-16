@@ -56,7 +56,9 @@ public class PromptSanitizer {
             String slaSummary,
             String slaPolicyDocumentText) {
         String deptList = allowedDepartments.stream()
-                .map(d -> String.format("\"%s\" (%s)", d.getCode(), d.getName()))
+                .map(d -> (d.getDescription() != null && !d.getDescription().isBlank())
+                        ? String.format("\"%s\" (%s: %s)", d.getCode(), d.getName(), d.getDescription().trim())
+                        : String.format("\"%s\" (%s)", d.getCode(), d.getName()))
                 .collect(Collectors.joining(", "));
 
         String routingContext = (routingRules == null || routingRules.isEmpty())

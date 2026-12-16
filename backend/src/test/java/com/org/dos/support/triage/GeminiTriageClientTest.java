@@ -146,8 +146,15 @@ class GeminiTriageClientTest {
         JsonNode reqBody = objectMapper.readTree(requests.get(0).getBodyAsString());
         assertEquals("application/json", reqBody.path("generationConfig").path("responseMimeType").asText());
         assertTrue(reqBody.path("generationConfig").path("responseJsonSchema").path("properties").has("recommended_priority"));
+        JsonNode deptEnum = reqBody.path("generationConfig").path("responseJsonSchema")
+                .path("properties").path("recommended_department").path("enum");
+        assertTrue(deptEnum.isArray());
+        assertEquals(2, deptEnum.size());
+        assertEquals("INFOSEC", deptEnum.get(0).asText());
+        assertEquals("IT_SUPPORT", deptEnum.get(1).asText());
         assertTrue(reqBody.path("generationConfig").path("thinkingConfig").isMissingNode());
         assertTrue(reqBody.path("systemInstruction").path("parts").get(0).path("text").asText().contains("<sla_policy_document>"));
+        assertTrue(reqBody.path("systemInstruction").path("parts").get(0).path("text").asText().contains("Security & VPN"));
     }
 
     @Test

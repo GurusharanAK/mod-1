@@ -29,11 +29,13 @@ import com.org.dos.support.ticket.model.TicketStatus;
 import com.org.dos.support.ticket.repository.TicketRepository;
 import com.org.dos.support.ticket.service.TicketService;
 import com.org.dos.support.ticket.statemachine.TicketStateMachineService;
+import com.org.dos.support.triage.model.Department;
 import com.org.dos.support.triage.repository.DepartmentRepository;
 import jakarta.persistence.EntityManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -43,9 +45,13 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -59,6 +65,12 @@ import java.util.function.Supplier;
 public class AssignmentService {
 
     private static final Logger log = LoggerFactory.getLogger(AssignmentService.class);
+    private static final Set<TicketStatus> ACTIVE_LOAD_STATUSES = Set.of(
+            TicketStatus.ASSIGNED,
+            TicketStatus.IN_PROGRESS,
+            TicketStatus.PENDING_REQUESTER,
+            TicketStatus.REOPENED
+    );
 
     private final TicketRepository ticketRepository;
     private final UserRepository userRepository;
@@ -84,6 +96,9 @@ public class AssignmentService {
 
     @Autowired(required = false)
     private PlatformTransactionManager transactionManager;
+
+    @Value("${dos.integrations.assignment.mock-enabled:true}")
+    private boolean mockEnabled = true;
 
     public AssignmentService(
             TicketRepository ticketRepository,
@@ -166,7 +181,7 @@ public class AssignmentService {
             Ticket managedTicket = ticketRepository.findById(ticketId).orElse(prep.ticket());
             if (finalError == null) {
                 if (managedTicket.getStatus() == TicketStatus.CLASSIFIED) {
-                    stateMachineService.systemTransition(managedTicket, TicketStatus.ASSIGNMENT_PENDING, actor, "SYSTEM",
+                    managedTicket = stateMachineService.systemTransition(managedTicket, TicketStatus.ASSIGNMENT_PENDING, actor, "SYSTEM",
                             "Dispatched to external assignment system");
                 }
                 if (auditService != null) {
@@ -176,6 +191,9 @@ public class AssignmentService {
                 }
                 log.info("Dispatched ticket [{}] to Assignment System: {}",
                         managedTicket.getTicketNumber(), finalResult.externalTrackingId());
+                if (mockEnabled && finalResult != null && finalResult.success()) {
+                    completeMockAssignment(managedTicket, actor);
+                }
                 return finalResult;
             } else {
                 log.error("Failed to dispatch ticket [{}] to Assignment System: {}",
@@ -223,6 +241,10 @@ public class AssignmentService {
 
         // 4. Update Ticket Assignment
         ticket.setAssignedTeam(request.assignedTeam());
+        Optional<Department> callbackDept = resolveDepartment(request.assignedTeam());
+        if (callbackDept.isPresent()) {
+            ticket.setDepartmentId(callbackDept.get().getId());
+        }
         ticket.setAssignedUser(assignedUser);
         ticket.setAssignedUserName(assignedUser != null ? assignedUser.getFullName() : request.assignedUsername());
         ticket.setAssignedAt(Instant.now());
@@ -288,27 +310,54 @@ public class AssignmentService {
             validateReassignOrEscalateAccessAndVersion(
                     ticket, actor, ifMatchHeader, request != null ? request.expectedVersion() : null);
 
-            User targetUser = null;
-            if (request.targetUsername() != null && !request.targetUsername().isBlank()) {
-                targetUser = userRepository.findByUsername(request.targetUsername())
-                        .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND, "Target user not found: " + request.targetUsername()));
-                ticket.setAssignedUser(targetUser);
-                ticket.setAssignedUserName(targetUser.getFullName());
+            Long previousDepartmentId = ticket.getDepartmentId();
+            boolean departmentChanged = request.targetDepartmentId() != null
+                    && !Objects.equals(previousDepartmentId, request.targetDepartmentId());
+
+            Department targetDept = null;
+            if (request.targetDepartmentId() != null) {
+                ticket.setDepartmentId(request.targetDepartmentId());
+                if (departmentRepository != null) {
+                    targetDept = departmentRepository.findById(request.targetDepartmentId()).orElse(null);
+                }
             }
 
             if (request.assignedTeam() != null && !request.assignedTeam().isBlank()) {
-                ticket.setAssignedTeam(request.assignedTeam());
+                ticket.setAssignedTeam(request.assignedTeam().trim());
+            } else if (targetDept != null) {
+                ticket.setAssignedTeam(targetDept.getName());
             }
 
-            if (request.targetDepartmentId() != null) {
-                ticket.setDepartmentId(request.targetDepartmentId());
+            User targetUser = null;
+            boolean explicitTargetUser = request.targetUsername() != null && !request.targetUsername().isBlank();
+            if (explicitTargetUser) {
+                targetUser = userRepository.findByUsername(request.targetUsername().trim())
+                        .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND, "Target user not found: " + request.targetUsername()));
+                ticket.setAssignedUser(targetUser);
+                ticket.setAssignedUserName(targetUser.getFullName());
+            } else if (departmentChanged) {
+                ticket.setAssignedUser(null);
+                ticket.setAssignedUserName(null);
             }
 
             ticket.setAssignedAt(Instant.now());
-            if ((ticket.getStatus() == TicketStatus.ASSIGNED || ticket.getStatus() == TicketStatus.IN_PROGRESS)
+            String transitionReason = request.reason() != null && !request.reason().isBlank()
+                    ? request.reason()
+                    : "Ticket reassigned";
+            if (explicitTargetUser || mockEnabled) {
+                if (ticket.getStatus() == TicketStatus.CLASSIFIED
+                        || ticket.getStatus() == TicketStatus.ASSIGNMENT_PENDING
+                        || ticket.getStatus() == TicketStatus.IN_PROGRESS
+                        || ticket.getStatus() == TicketStatus.REOPENED) {
+                    if (stateMachineService != null) {
+                        ticket = stateMachineService.systemTransition(ticket, TicketStatus.ASSIGNED, actor, "USER", transitionReason);
+                    } else {
+                        ticket.setStatus(TicketStatus.ASSIGNED);
+                    }
+                }
+            } else if ((ticket.getStatus() == TicketStatus.ASSIGNED || ticket.getStatus() == TicketStatus.IN_PROGRESS)
                     && stateMachineService != null) {
-                stateMachineService.systemTransition(ticket, TicketStatus.ASSIGNMENT_PENDING, actor, "USER",
-                        request.reason() != null && !request.reason().isBlank() ? request.reason() : "Ticket reassigned");
+                ticket = stateMachineService.systemTransition(ticket, TicketStatus.ASSIGNMENT_PENDING, actor, "USER", transitionReason);
             }
             ticket = ticketRepository.save(ticket);
 
@@ -640,15 +689,242 @@ public class AssignmentService {
         if (actorDept == null || actorDept.isBlank()) {
             return false;
         }
-        if (ticket.getAssignedTeam() != null && actorDept.equalsIgnoreCase(ticket.getAssignedTeam())) {
+        if (ticket.getAssignedTeam() != null && matchesDepartmentReference(actorDept, ticket.getAssignedTeam())) {
             return true;
         }
         if (ticket.getDepartmentId() != null && departmentRepository != null) {
             return departmentRepository.findById(ticket.getDepartmentId())
-                    .map(dept -> actorDept.equalsIgnoreCase(dept.getCode()) || actorDept.equalsIgnoreCase(dept.getName()))
+                    .map(dept -> matchesDepartment(actorDept, dept))
+                    .orElse(false);
+        }
+        if (ticket.getAssignedTeam() != null && departmentRepository != null) {
+            return resolveDepartment(ticket.getAssignedTeam())
+                    .map(dept -> matchesDepartment(actorDept, dept))
                     .orElse(false);
         }
         return false;
+    }
+
+    private void completeMockAssignment(Ticket ticket, User actor) {
+        TicketStatus status = ticket.getStatus();
+        if (status != TicketStatus.ASSIGNMENT_PENDING
+                && status != TicketStatus.CLASSIFIED
+                && status != TicketStatus.REOPENED) {
+            return;
+        }
+
+        Department dept = null;
+        if (ticket.getDepartmentId() != null && departmentRepository != null) {
+            dept = departmentRepository.findById(ticket.getDepartmentId()).orElse(null);
+        }
+        if (dept == null && ticket.getAssignedTeam() != null && !ticket.getAssignedTeam().isBlank()) {
+            dept = resolveDepartment(ticket.getAssignedTeam()).orElse(null);
+        }
+        if (dept != null) {
+            ticket.setDepartmentId(dept.getId());
+            ticket.setAssignedTeam(dept.getName());
+        }
+
+        User selectedResolver = selectLeastLoadedResolver(dept, ticket.getAssignedTeam());
+        if (selectedResolver != null) {
+            ticket.setAssignedUser(selectedResolver);
+            ticket.setAssignedUserName(selectedResolver.getFullName());
+        }
+        ticket.setAssignedAt(Instant.now());
+
+        User systemActor = actor != null ? actor : resolveSystemActor(ticket);
+        String note = selectedResolver != null
+                ? "Auto-assigned via mock assignment dispatch to " + selectedResolver.getUsername()
+                : "Auto-assigned to department queue via mock assignment dispatch";
+
+        if (stateMachineService != null) {
+            ticket = stateMachineService.systemTransition(ticket, TicketStatus.ASSIGNED, systemActor, "INTEGRATION", note);
+        } else {
+            ticket.setStatus(TicketStatus.ASSIGNED);
+            ticket = ticketRepository.save(ticket);
+        }
+
+        if (systemActor != null) {
+            assignmentHistoryRepository.save(new TicketAssignmentHistory(
+                    ticket,
+                    ticket.getAssignedTeam(),
+                    selectedResolver,
+                    systemActor,
+                    note
+            ));
+        }
+
+        if (auditService != null) {
+            auditService.logEvent("TICKET", ticket.getTicketNumber(), "ASSIGNMENT_CALLBACK_APPLIED",
+                    systemActor != null ? systemActor.getUsername() : "SYSTEM", "INTEGRATION", null,
+                    Map.of("assignedTeam", ticket.getAssignedTeam() != null ? ticket.getAssignedTeam() : "",
+                            "assignedUsername", selectedResolver != null ? selectedResolver.getUsername() : ""));
+        }
+
+        if (notificationService != null) {
+            notificationService.notifyTicketEvent(
+                    "TICKET_ASSIGNED",
+                    ticket,
+                    "Ticket " + ticket.getTicketNumber() + " assigned",
+                    selectedResolver != null
+                            ? "Assigned to " + selectedResolver.getFullName()
+                                    + " (" + (ticket.getAssignedTeam() != null ? ticket.getAssignedTeam() : "Department") + ")"
+                            : "Assigned to " + (ticket.getAssignedTeam() != null ? ticket.getAssignedTeam() : "Department queue")
+            );
+        }
+
+        log.info("Mock assignment completed for ticket [{}]: Department [{}], Team [{}], Assignee [{}]",
+                ticket.getTicketNumber(), ticket.getDepartmentId(), ticket.getAssignedTeam(),
+                selectedResolver != null ? selectedResolver.getUsername() : "UNASSIGNED");
+    }
+
+    private User selectLeastLoadedResolver(Department dept, String assignedTeam) {
+        if (dept == null && (assignedTeam == null || assignedTeam.isBlank())) {
+            return null;
+        }
+        List<User> candidates = userRepository.findAll().stream()
+                .filter(u -> u.isActive() && !u.isLocked())
+                .filter(u -> u.getRoles() != null && u.getRoles().contains(Role.ROLE_RESOLVER))
+                .filter(u -> dept != null
+                        ? matchesDepartment(u.getDepartment(), dept)
+                        : matchesDepartmentReference(u.getDepartment(), assignedTeam))
+                .toList();
+        if (candidates.isEmpty()) {
+            return null;
+        }
+
+        Map<Long, Long> activeLoadByUserId = new HashMap<>();
+        List<Ticket> activeTickets = ticketRepository.findByStatusIn(ACTIVE_LOAD_STATUSES);
+        if (activeTickets != null) {
+            for (Ticket t : activeTickets) {
+                if (t.getAssignedUser() != null && t.getAssignedUser().getId() != null) {
+                    activeLoadByUserId.merge(t.getAssignedUser().getId(), 1L, Long::sum);
+                }
+            }
+        }
+
+        return candidates.stream()
+                .min(Comparator
+                        .comparingLong((User u) -> activeLoadByUserId.getOrDefault(u.getId(), 0L))
+                        .thenComparing(u -> u.getUsername() != null ? u.getUsername().toLowerCase(Locale.ROOT) : ""))
+                .orElse(null);
+    }
+
+    private User resolveSystemActor(Ticket ticket) {
+        return userRepository.findByUsername("admin")
+                .orElseGet(() -> userRepository.findAll().stream().findFirst().orElse(ticket.getRequester()));
+    }
+
+    private Optional<Department> resolveDepartment(String departmentRef) {
+        if (departmentRepository == null || departmentRef == null || departmentRef.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmed = departmentRef.trim();
+        Optional<Department> byCode = departmentRepository.findByCodeIgnoreCase(trimmed);
+        if (byCode.isPresent()) {
+            return byCode;
+        }
+        String aliasCode = resolveDepartmentAliasCode(trimmed);
+        if (aliasCode != null) {
+            Optional<Department> byAlias = departmentRepository.findByCodeIgnoreCase(aliasCode);
+            if (byAlias.isPresent()) {
+                return byAlias;
+            }
+        }
+        Optional<Department> byName = departmentRepository.findByNameIgnoreCase(trimmed);
+        if (byName.isPresent()) {
+            return byName;
+        }
+        String nameAliasCode = resolveDepartmentAliasFromName(trimmed);
+        if (nameAliasCode != null) {
+            Optional<Department> byNameAlias = departmentRepository.findByCodeIgnoreCase(nameAliasCode);
+            if (byNameAlias.isPresent()) {
+                return byNameAlias;
+            }
+            String secondaryAlias = resolveDepartmentAliasCode(nameAliasCode);
+            if (secondaryAlias != null) {
+                return departmentRepository.findByCodeIgnoreCase(secondaryAlias);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private boolean matchesDepartment(String userDepartment, Department dept) {
+        if (userDepartment == null || userDepartment.isBlank() || dept == null) {
+            return false;
+        }
+        String normalized = userDepartment.trim();
+        if (dept.getCode() != null && normalized.equalsIgnoreCase(dept.getCode())) {
+            return true;
+        }
+        if (dept.getName() != null && normalized.equalsIgnoreCase(dept.getName())) {
+            return true;
+        }
+        if (dept.getCode() != null) {
+            String alias = resolveDepartmentAliasCode(dept.getCode());
+            if (alias != null && normalized.equalsIgnoreCase(alias)) {
+                return true;
+            }
+            String userAliasFromName = resolveDepartmentAliasFromName(normalized);
+            if (userAliasFromName != null && (userAliasFromName.equalsIgnoreCase(dept.getCode())
+                    || (alias != null && userAliasFromName.equalsIgnoreCase(alias)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean matchesDepartmentReference(String userDepartment, String teamOrCode) {
+        if (userDepartment == null || userDepartment.isBlank() || teamOrCode == null || teamOrCode.isBlank()) {
+            return false;
+        }
+        String u = userDepartment.trim();
+        String t = teamOrCode.trim();
+        if (u.equalsIgnoreCase(t)) {
+            return true;
+        }
+        String uAlias = resolveDepartmentAliasCode(u);
+        if (uAlias != null && uAlias.equalsIgnoreCase(t)) {
+            return true;
+        }
+        String tAlias = resolveDepartmentAliasCode(t);
+        if (tAlias != null && tAlias.equalsIgnoreCase(u)) {
+            return true;
+        }
+        String uFromName = resolveDepartmentAliasFromName(u);
+        String tFromName = resolveDepartmentAliasFromName(t);
+        String uCanonical = uFromName != null ? canonicalDepartmentCode(uFromName) : canonicalDepartmentCode(u);
+        String tCanonical = tFromName != null ? canonicalDepartmentCode(tFromName) : canonicalDepartmentCode(t);
+        return uCanonical.equalsIgnoreCase(tCanonical);
+    }
+
+    private static String canonicalDepartmentCode(String code) {
+        return switch (code.toUpperCase(Locale.ROOT)) {
+            case "PLATFORM_ENGINEERING", "ENG_CORE" -> "ENG_CORE";
+            case "HR_FACILITIES", "HR_OPS" -> "HR_OPS";
+            default -> code.toUpperCase(Locale.ROOT);
+        };
+    }
+
+    private static String resolveDepartmentAliasCode(String value) {
+        return switch (value.toUpperCase(Locale.ROOT)) {
+            case "PLATFORM_ENGINEERING" -> "ENG_CORE";
+            case "ENG_CORE" -> "PLATFORM_ENGINEERING";
+            case "HR_FACILITIES" -> "HR_OPS";
+            case "HR_OPS" -> "HR_FACILITIES";
+            default -> null;
+        };
+    }
+
+    private static String resolveDepartmentAliasFromName(String value) {
+        String normalized = value.toLowerCase(Locale.ROOT);
+        if (normalized.equals("hr & facilities") || normalized.equals("hr operations")) {
+            return "HR_OPS";
+        }
+        if (normalized.equals("engineering / platform core")) {
+            return "ENG_CORE";
+        }
+        return null;
     }
 
     private <T> T runInRequiredTx(Supplier<T> action) {
@@ -687,9 +963,13 @@ public class AssignmentService {
     private record ReassignPrep(Ticket ticket, String reassignKey, String assignedTeam) {}
 
     private TicketResponse toTicketResponse(Ticket ticket) {
-        return ticketService != null
-                ? ticketService.toResponse(ticket)
-                : TicketResponse.fromEntity(ticket, List.of());
+        if (ticketService != null) {
+            return ticketService.toResponse(ticket);
+        }
+        Department dept = (departmentRepository != null && ticket.getDepartmentId() != null)
+                ? departmentRepository.findById(ticket.getDepartmentId()).orElse(null)
+                : null;
+        return TicketResponse.fromEntity(ticket, List.of(), dept);
     }
 
     private String serializeDispatchPayload(Ticket ticket, String idempotencyKey) {
