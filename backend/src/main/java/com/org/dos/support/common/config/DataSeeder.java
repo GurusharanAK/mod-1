@@ -3,6 +3,7 @@ package com.org.dos.support.common.config;
 import com.org.dos.support.auth.model.Role;
 import com.org.dos.support.auth.model.User;
 import com.org.dos.support.auth.repository.UserRepository;
+import com.org.dos.support.triage.model.Department;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,6 +14,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -178,75 +181,124 @@ public class DataSeeder implements CommandLineRunner {
             return;
         }
 
+        String defaultPasswordHash = passwordEncoder.encode("Password@123");
+
         if (userRepository.count() > 0) {
-            log.info("Users table already populated ({} users found). Skipping user seeding.", userRepository.count());
+            log.info("Users table already populated ({} users found). Skipping base persona seeding.", userRepository.count());
+        } else {
+            log.info("Seeding initial persona accounts for development/testing...");
+
+            // 1. Requester (FR-01, FR-36)
+            User requester = new User(
+                    "requester",
+                    defaultPasswordHash,
+                    "EMP-001",
+                    "Alice Requester",
+                    "requester@dos.local",
+                    "Engineering / Platform Core",
+                    "Building A, 3rd Floor",
+                    "John Lead",
+                    "+1-555-0101",
+                    Set.of(Role.ROLE_REQUESTER)
+            );
+            userRepository.save(requester);
+
+            // 2. Support Agent (FR-10, FR-31)
+            User agent = new User(
+                    "agent",
+                    defaultPasswordHash,
+                    "EMP-002",
+                    "Bob Support Agent",
+                    "agent@dos.local",
+                    "IT Support",
+                    "Building B, Support Hub",
+                    "Sarah Manager",
+                    "+1-555-0102",
+                    Set.of(Role.ROLE_SUPPORT_AGENT)
+            );
+            userRepository.save(agent);
+
+            // 3. Resolver (FR-19)
+            User resolver = new User(
+                    "resolver",
+                    defaultPasswordHash,
+                    "EMP-003",
+                    "Charlie Resolver",
+                    "resolver@dos.local",
+                    "DevOps & Cloud Infrastructure",
+                    "Building C, Infra Lab",
+                    "Dave Director",
+                    "+1-555-0103",
+                    Set.of(Role.ROLE_RESOLVER)
+            );
+            userRepository.save(resolver);
+
+            // 4. Administrator (FR-38)
+            User admin = new User(
+                    "admin",
+                    defaultPasswordHash,
+                    "EMP-004",
+                    "Dana Administrator",
+                    "admin@dos.local",
+                    "IT Operations",
+                    "HQ Executive Tower",
+                    "Executive Head",
+                    "+1-555-0104",
+                    Set.of(Role.ROLE_ADMINISTRATOR)
+            );
+            userRepository.save(admin);
+
+            log.info("Successfully seeded 4 development personas: requester, agent, resolver, admin.");
+        }
+
+        seedDepartmentMockMembers(defaultPasswordHash);
+    }
+
+    private void seedDepartmentMockMembers(String defaultPasswordHash) {
+        List<Department> departments = departmentRepository.findAll();
+        if (departments == null || departments.isEmpty()) {
             return;
         }
 
-        log.info("Seeding initial persona accounts for development/testing...");
+        int createdCount = 0;
+        for (Department dept : departments) {
+            if (dept == null || dept.getCode() == null || dept.getCode().isBlank()) {
+                continue;
+            }
+            String deptCode = dept.getCode().trim();
+            for (int i = 1; i <= 5; i++) {
+                String empNum = String.format("%03d", i);
+                String codeNum = deptCode + empNum;
+                String username = codeNum.toLowerCase(Locale.ROOT);
+                String email = username + "@dos.local";
 
-        String defaultPasswordHash = passwordEncoder.encode("Password@123");
+                if (userRepository.existsByUsername(username)
+                        || userRepository.existsByEmail(email)
+                        || userRepository.existsByEmployeeId(codeNum)) {
+                    continue;
+                }
 
-        // 1. Requester (FR-01, FR-36)
-        User requester = new User(
-                "requester",
-                defaultPasswordHash,
-                "EMP-001",
-                "Alice Requester",
-                "requester@dos.local",
-                "Engineering / Platform Core",
-                "Building A, 3rd Floor",
-                "John Lead",
-                "+1-555-0101",
-                Set.of(Role.ROLE_REQUESTER)
-        );
-        userRepository.save(requester);
+                User member = new User(
+                        username,
+                        defaultPasswordHash,
+                        codeNum,
+                        codeNum,
+                        email,
+                        deptCode,
+                        "HQ",
+                        "Department Lead",
+                        null,
+                        Set.of(Role.ROLE_RESOLVER)
+                );
+                member.setActive(true);
+                userRepository.save(member);
+                createdCount++;
+            }
+        }
 
-        // 2. Support Agent (FR-10, FR-31)
-        User agent = new User(
-                "agent",
-                defaultPasswordHash,
-                "EMP-002",
-                "Bob Support Agent",
-                "agent@dos.local",
-                "IT Support",
-                "Building B, Support Hub",
-                "Sarah Manager",
-                "+1-555-0102",
-                Set.of(Role.ROLE_SUPPORT_AGENT)
-        );
-        userRepository.save(agent);
-
-        // 3. Resolver (FR-19)
-        User resolver = new User(
-                "resolver",
-                defaultPasswordHash,
-                "EMP-003",
-                "Charlie Resolver",
-                "resolver@dos.local",
-                "DevOps & Cloud Infrastructure",
-                "Building C, Infra Lab",
-                "Dave Director",
-                "+1-555-0103",
-                Set.of(Role.ROLE_RESOLVER)
-        );
-        userRepository.save(resolver);
-
-        // 4. Administrator (FR-38)
-        User admin = new User(
-                "admin",
-                defaultPasswordHash,
-                "EMP-004",
-                "Dana Administrator",
-                "admin@dos.local",
-                "IT Operations",
-                "HQ Executive Tower",
-                "Executive Head",
-                "+1-555-0104",
-                Set.of(Role.ROLE_ADMINISTRATOR)
-        );
-        userRepository.save(admin);
-
-        log.info("Successfully seeded 4 development personas: requester, agent, resolver, admin.");
+        if (createdCount > 0) {
+            log.info("Seeded {} deterministic department mock resolver member(s) across {} department(s).",
+                    createdCount, departments.size());
+        }
     }
 }
