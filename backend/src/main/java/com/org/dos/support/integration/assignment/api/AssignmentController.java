@@ -63,10 +63,11 @@ public class AssignmentController {
     @Operation(summary = "Reassign ticket", description = "Reassigns a ticket to another department, team, or agent with a mandatory reason")
     public ResponseEntity<Map<String, Object>> reassignTicket(
             @PathVariable Long ticketId,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch,
             @Valid @RequestBody ReassignTicketRequest request) {
 
         User actor = getCurrentUser();
-        assignmentService.reassignTicket(ticketId, request, actor);
+        assignmentService.reassignTicket(ticketId, request, ifMatch, actor);
         return ResponseEntity.ok(Map.of(
                 "status", "REASSIGNED",
                 "ticketId", ticketId
@@ -78,10 +79,11 @@ public class AssignmentController {
     @Operation(summary = "Escalate ticket", description = "Escalates ticket priority and flags SLA risk")
     public ResponseEntity<Map<String, Object>> escalateTicket(
             @PathVariable Long ticketId,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch,
             @Valid @RequestBody EscalateTicketRequest request) {
 
         User actor = getCurrentUser();
-        assignmentService.escalateTicket(ticketId, request, actor);
+        assignmentService.escalateTicket(ticketId, request, ifMatch, actor);
         return ResponseEntity.ok(Map.of(
                 "status", "ESCALATED",
                 "ticketId", ticketId

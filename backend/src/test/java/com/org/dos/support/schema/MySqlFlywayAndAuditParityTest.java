@@ -30,7 +30,9 @@ class MySqlFlywayAndAuditParityTest {
             "db/migration/V3__audit_chain_lock.sql",
             "db/migration/V4__queue_reliability_lease_and_retry.sql",
             "db/migration/V5__schema_parity_lifecycle_and_audit_fixes.sql",
-            "db/migration/V6__sla_breaches_notifications_and_config_extensions.sql"
+            "db/migration/V6__sla_breaches_notifications_and_config_extensions.sql",
+            "db/migration/V7__sla_policy_documents_and_ai_provider.sql",
+            "db/migration/V8__hardening_audit_lock_and_schema_parity.sql"
     );
 
     @Test
@@ -111,6 +113,7 @@ class MySqlFlywayAndAuditParityTest {
                     com.org.dos.support.sla.model.BusinessCalendar.class,
                     com.org.dos.support.sla.model.CalendarHoliday.class,
                     com.org.dos.support.sla.model.SlaPolicy.class,
+                    com.org.dos.support.sla.model.SlaPolicyDocument.class,
                     com.org.dos.support.sla.model.SlaPolicyTarget.class,
                     com.org.dos.support.sla.model.SlaBreachEvent.class,
                     com.org.dos.support.admin.model.SystemConfiguration.class,

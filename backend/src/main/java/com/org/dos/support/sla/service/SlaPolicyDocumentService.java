@@ -101,9 +101,17 @@ public class SlaPolicyDocumentService {
         String canonicalMime = detectAndValidateMimeType(rawBytes, extension);
 
         MalwareScanner.ScanResult scanResult = malwareScanner.scan(rawBytes, sanitizedFileName, canonicalMime);
+        if (scanResult == null || scanResult.status() == null) {
+            throw new BusinessException(ErrorCode.MALWARE_SCAN_FAILED,
+                    "Malware scanner returned empty result; SLA policy document rejected");
+        }
         if (scanResult.status() == AttachmentScanStatus.INFECTED) {
             throw new BusinessException(ErrorCode.MALWARE_DETECTED,
                     "Malware detected in uploaded SLA policy document: " + scanResult.detail());
+        }
+        if (scanResult.status() != AttachmentScanStatus.CLEAN) {
+            throw new BusinessException(ErrorCode.MALWARE_SCAN_FAILED,
+                    "Malware scan failed (" + scanResult.status() + ") for SLA policy document: " + scanResult.detail());
         }
 
         String extractedText = normalizeWhitespace(extractText(rawBytes, canonicalMime));

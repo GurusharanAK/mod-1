@@ -1,7 +1,9 @@
 package com.org.dos.support.audit;
 
 import com.org.dos.support.audit.dto.AuditVerificationResponse;
+import com.org.dos.support.audit.model.AuditChainLock;
 import com.org.dos.support.audit.model.AuditLog;
+import com.org.dos.support.audit.repository.AuditChainLockRepository;
 import com.org.dos.support.audit.repository.AuditLogRepository;
 import com.org.dos.support.audit.service.AuditHashChainService;
 import com.org.dos.support.audit.service.AuditService;
@@ -32,16 +34,27 @@ public class AuditConcurrencyIntegrationTest {
     private AuditLogRepository auditRepository;
 
     @Autowired
+    private AuditChainLockRepository auditChainLockRepository;
+
+    @Autowired
     private PlatformTransactionManager transactionManager;
 
     @BeforeEach
     void setUp() {
         auditRepository.deleteAll();
+        resetChainLock();
     }
 
     @AfterEach
     void tearDown() {
         auditRepository.deleteAll();
+        resetChainLock();
+    }
+
+    private void resetChainLock() {
+        AuditChainLock lock = auditChainLockRepository.findById(1L).orElse(new AuditChainLock(1L));
+        lock.setLastHash(AuditHashChainService.GENESIS_HASH);
+        auditChainLockRepository.saveAndFlush(lock);
     }
 
     @Test

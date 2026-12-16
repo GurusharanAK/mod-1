@@ -254,8 +254,16 @@ public class AssignmentService {
      */
     @Transactional
     public void reassignTicket(Long ticketId, ReassignTicketRequest request, User actor) {
+        reassignTicket(ticketId, request, null, actor);
+    }
+
+    @Transactional
+    public void reassignTicket(Long ticketId, ReassignTicketRequest request, String ifMatchHeader, User actor) {
         Ticket ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
+
+        validateReassignOrEscalateAccessAndVersion(
+                ticket, actor, ifMatchHeader, request != null ? request.expectedVersion() : null);
 
         User targetUser = null;
         if (request.targetUsername() != null && !request.targetUsername().isBlank()) {
@@ -326,8 +334,16 @@ public class AssignmentService {
      */
     @Transactional
     public void escalateTicket(Long ticketId, EscalateTicketRequest request, User actor) {
+        escalateTicket(ticketId, request, null, actor);
+    }
+
+    @Transactional
+    public void escalateTicket(Long ticketId, EscalateTicketRequest request, String ifMatchHeader, User actor) {
         Ticket ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
+
+        validateReassignOrEscalateAccessAndVersion(
+                ticket, actor, ifMatchHeader, request != null ? request.expectedVersion() : null);
 
         ticket.setSlaAtRisk(true);
         if (request.newPriority() != null) {
@@ -411,13 +427,14 @@ public class AssignmentService {
                     "Ticket cannot be accepted in status: " + initialStatus);
         }
 
-        if (initialStatus == TicketStatus.IN_PROGRESS && ticket.getAssignedUser() != null) {
+        if (ticket.getAssignedUser() != null) {
             if (Objects.equals(ticket.getAssignedUser().getId(), actor.getId())) {
-                return toTicketResponse(ticket);
-            }
-            if (!isAdmin) {
+                if (initialStatus == TicketStatus.IN_PROGRESS) {
+                    return toTicketResponse(ticket);
+                }
+            } else if (!isAdmin) {
                 throw new BusinessException(ErrorCode.CONCURRENT_MODIFICATION,
-                        "Ticket was already accepted by another user: " + ticket.getAssignedUserName());
+                        "Ticket was already accepted or assigned to another user: " + ticket.getAssignedUserName());
             }
         }
 
@@ -519,6 +536,45 @@ public class AssignmentService {
             entityManager.flush();
         }
         return toTicketResponse(ticket);
+    }
+
+    private void validateReassignOrEscalateAccessAndVersion(
+            Ticket ticket,
+            User actor,
+            String ifMatchHeader,
+            Integer bodyVersion) {
+        if (actor == null) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED, "Authentication required");
+        }
+
+        Integer headerVersion = parseIfMatchVersion(ifMatchHeader);
+        if (headerVersion != null && bodyVersion != null && !headerVersion.equals(bodyVersion)) {
+            throw new OptimisticLockingFailureException("If-Match header version does not match request expectedVersion");
+        }
+        Integer expectedVersion = headerVersion != null ? headerVersion : bodyVersion;
+        if (expectedVersion != null && !expectedVersion.equals(ticket.getVersion())) {
+            throw new OptimisticLockingFailureException(
+                    "Ticket was modified by another user; expected version "
+                            + expectedVersion + " but found " + ticket.getVersion());
+        }
+
+        TicketStatus status = ticket.getStatus();
+        if (status == TicketStatus.CLOSED
+                || status == TicketStatus.CANCELLED
+                || status == TicketStatus.REJECTED
+                || status == TicketStatus.DUPLICATE) {
+            throw new BusinessException(ErrorCode.ILLEGAL_STATE_TRANSITION,
+                    "Cannot reassign or escalate ticket in terminal status: " + status);
+        }
+
+        Set<Role> roles = actor.getRoles() != null ? actor.getRoles() : Set.of();
+        boolean isAdminOrAgent = roles.contains(Role.ROLE_ADMINISTRATOR) || roles.contains(Role.ROLE_SUPPORT_AGENT);
+        if (!isAdminOrAgent) {
+            if (!roles.contains(Role.ROLE_RESOLVER) || !isResolverAuthorizedForDepartment(ticket, actor)) {
+                throw new BusinessException(ErrorCode.ACCESS_DENIED,
+                        "Resolver cannot reassign or escalate tickets belonging to another department");
+            }
+        }
     }
 
     private Integer parseIfMatchVersion(String ifMatchHeader) {

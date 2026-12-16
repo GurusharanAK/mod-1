@@ -16,10 +16,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -56,7 +58,7 @@ public class GeminiTriageClient implements TriageClient {
             ObjectMapper objectMapper,
             @Autowired(required = false) Environment environment,
             @Value("${dos.ai.gemini.api-key:}") String apiKey,
-            @Value("${dos.ai.gemini.model:gemini-3.5-flash-lite}") String modelName,
+            @Value("${dos.ai.gemini.model:gemini-2.5-flash-lite}") String modelName,
             @Value("${dos.ai.gemini.base-url:https://generativelanguage.googleapis.com}") String baseUrl,
             @Value("${dos.ai.gemini.timeout-seconds:30}") int timeoutSeconds) {
         this(
@@ -91,7 +93,7 @@ public class GeminiTriageClient implements TriageClient {
         this.environment = environment;
         this.httpClient = httpClient;
         this.apiKey = apiKey != null ? apiKey : "";
-        this.modelName = (modelName != null && !modelName.isBlank()) ? modelName : "gemini-3.5-flash-lite";
+        this.modelName = (modelName != null && !modelName.isBlank()) ? modelName : "gemini-2.5-flash-lite";
         this.baseUrl = (baseUrl != null && !baseUrl.isBlank()) ? baseUrl : "https://generativelanguage.googleapis.com";
         this.timeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 30;
     }
@@ -186,13 +188,23 @@ public class GeminiTriageClient implements TriageClient {
 
             log.warn("Gemini API call failed with status {} for ticket [{}]",
                     response.statusCode(), ticket.getTicketNumber());
+            int status = response.statusCode();
+            if (status == 429 || status >= 500) {
+                throw new TransientTriageException("Gemini API transient HTTP " + status);
+            }
             throw new BusinessException(ErrorCode.AI_TRIAGE_FAILED,
-                    "Gemini API returned HTTP " + response.statusCode());
+                    "Gemini API returned HTTP " + status);
         } catch (BusinessException ex) {
             throw ex;
+        } catch (HttpTimeoutException ex) {
+            log.warn("Gemini API timeout for ticket [{}]: {}", ticket.getTicketNumber(), ex.getMessage());
+            throw new TransientTriageException("Gemini API request timed out", ex);
+        } catch (IOException ex) {
+            log.warn("Gemini API network/IO failure for ticket [{}]: {}", ticket.getTicketNumber(), ex.getMessage());
+            throw new TransientTriageException("Gemini API I/O failure: " + ex.getMessage(), ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new BusinessException(ErrorCode.AI_TRIAGE_FAILED, "Gemini API call interrupted");
+            throw new TransientTriageException("Gemini API call interrupted", ex);
         } catch (Exception ex) {
             log.error("Failed to invoke Gemini API for ticket [{}]: {}",
                     ticket.getTicketNumber(), ex.getMessage());

@@ -148,11 +148,24 @@ public class SlaCalculationService {
         // Preserve any prior SLA pause duration on priority escalation / recalculation
         long pausedSeconds = ticket.getSlaPausedTotalSeconds();
         if (pausedSeconds > 0) {
-            int pausedMins = (int) Math.max(1L, pausedSeconds / 60L);
-            responseDeadline = deadlineCalculator.calculateDeadline(
-                    responseDeadline, pausedMins, policy.getCalendar(), holidays, target.is24x7());
-            resolutionDeadline = deadlineCalculator.calculateDeadline(
-                    resolutionDeadline, pausedMins, policy.getCalendar(), holidays, target.is24x7());
+            int pausedMins = (int) (pausedSeconds / 60L);
+            if (pausedMins > 0) {
+                if (ticket.getFirstRespondedAt() == null && responseDeadline != null) {
+                    responseDeadline = deadlineCalculator.calculateDeadline(
+                            responseDeadline, pausedMins, policy.getCalendar(), holidays, target.is24x7());
+                }
+                if (resolutionDeadline != null) {
+                    resolutionDeadline = deadlineCalculator.calculateDeadline(
+                            resolutionDeadline, pausedMins, policy.getCalendar(), holidays, target.is24x7());
+                }
+            } else if (target.is24x7()) {
+                if (ticket.getFirstRespondedAt() == null && responseDeadline != null) {
+                    responseDeadline = responseDeadline.plusSeconds(pausedSeconds);
+                }
+                if (resolutionDeadline != null) {
+                    resolutionDeadline = resolutionDeadline.plusSeconds(pausedSeconds);
+                }
+            }
         }
 
         ticket.setSlaPolicyId(policy.getId());
@@ -208,12 +221,20 @@ public class SlaCalculationService {
      */
     @Transactional
     public void resumeSlaAfterRequesterReply(Ticket ticket) {
+        resumeSlaAfterRequesterReply(ticket, Instant.now());
+    }
+
+    /**
+     * Deterministic overload enabling exact business-hour pause/resume testing.
+     */
+    @Transactional
+    public void resumeSlaAfterRequesterReply(Ticket ticket, Instant resumeTime) {
         Instant pausedAt = ticket.getSlaLastPausedAt();
         if (pausedAt == null) {
             ticket.setPendingRequesterSince(null);
             return;
         }
-        Instant now = Instant.now();
+        Instant effectiveResume = resumeTime != null ? resumeTime : Instant.now();
         SlaPolicy policy = ticket.getSlaPolicyId() != null
                 ? slaPolicyRepository.findById(ticket.getSlaPolicyId()).orElse(null)
                 : null;
@@ -225,27 +246,34 @@ public class SlaCalculationService {
                     .map(SlaPolicyTarget::is24x7).orElse(false);
         }
 
-        long pausedSeconds = Math.max(0L, Duration.between(pausedAt, now).toSeconds());
-        ticket.setSlaPausedTotalSeconds(ticket.getSlaPausedTotalSeconds() + pausedSeconds);
+        long wallClockPausedSeconds = Math.max(0L, Duration.between(pausedAt, effectiveResume).toSeconds());
+        long pausedBizMinutes = deadlineCalculator.calculateBusinessMinutesElapsed(pausedAt, effectiveResume, cal, holidays, is24x7);
 
-        long pausedBizMinutes = deadlineCalculator.calculateBusinessMinutesElapsed(pausedAt, now, cal, holidays, is24x7);
-        int shiftMinutes = (int) Math.min(Integer.MAX_VALUE, pausedBizMinutes);
+        if (cal != null && !is24x7) {
+            // Store strictly business-hour pause duration so overnight/weekend pauses add 0 business minutes (C-2)
+            long effectivePausedSeconds = pausedBizMinutes * 60L;
+            ticket.setSlaPausedTotalSeconds(ticket.getSlaPausedTotalSeconds() + effectivePausedSeconds);
 
-        if (shiftMinutes > 0 && cal != null) {
-            if (ticket.getResponseDeadline() != null) {
-                ticket.setResponseDeadline(deadlineCalculator.calculateDeadline(
-                        ticket.getResponseDeadline(), shiftMinutes, cal, holidays, is24x7));
-            }
-            if (ticket.getResolutionDeadline() != null) {
-                ticket.setResolutionDeadline(deadlineCalculator.calculateDeadline(
-                        ticket.getResolutionDeadline(), shiftMinutes, cal, holidays, is24x7));
+            if (pausedBizMinutes > 0) {
+                int shiftMinutes = (int) Math.min(Integer.MAX_VALUE, pausedBizMinutes);
+                if (ticket.getFirstRespondedAt() == null && ticket.getResponseDeadline() != null) {
+                    ticket.setResponseDeadline(deadlineCalculator.calculateDeadline(
+                            ticket.getResponseDeadline(), shiftMinutes, cal, holidays, false));
+                }
+                if (ticket.getResolvedAt() == null && ticket.getResolutionDeadline() != null) {
+                    ticket.setResolutionDeadline(deadlineCalculator.calculateDeadline(
+                            ticket.getResolutionDeadline(), shiftMinutes, cal, holidays, false));
+                }
             }
         } else {
-            if (ticket.getResponseDeadline() != null) {
-                ticket.setResponseDeadline(ticket.getResponseDeadline().plusSeconds(pausedSeconds));
-            }
-            if (ticket.getResolutionDeadline() != null) {
-                ticket.setResolutionDeadline(ticket.getResolutionDeadline().plusSeconds(pausedSeconds));
+            ticket.setSlaPausedTotalSeconds(ticket.getSlaPausedTotalSeconds() + wallClockPausedSeconds);
+            if (wallClockPausedSeconds > 0) {
+                if (ticket.getFirstRespondedAt() == null && ticket.getResponseDeadline() != null) {
+                    ticket.setResponseDeadline(ticket.getResponseDeadline().plusSeconds(wallClockPausedSeconds));
+                }
+                if (ticket.getResolvedAt() == null && ticket.getResolutionDeadline() != null) {
+                    ticket.setResolutionDeadline(ticket.getResolutionDeadline().plusSeconds(wallClockPausedSeconds));
+                }
             }
         }
         ticket.setSlaLastPausedAt(null);

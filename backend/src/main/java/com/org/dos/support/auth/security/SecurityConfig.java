@@ -71,6 +71,7 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         boolean isProd = environment != null && Arrays.asList(environment.getActiveProfiles()).contains("prod");
+        boolean isDev = environment != null && Arrays.asList(environment.getActiveProfiles()).contains("dev");
 
         http
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
@@ -82,11 +83,16 @@ public class SecurityConfig {
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/refresh",
                                 "/api/v1/auth/logout",
-                                "/api/v1/auth/dev-login",
                                 "/api/v1/integrations/assignment/callback",
                                 "/api/v1/integrations/jira/webhook",
                                 "/api/v1/integrations/ado/webhook"
                         ).permitAll();
+                        // Dev-login endpoint strictly permitted only in active dev profile (C-4)
+                        if (isDev) {
+                            auth.requestMatchers("/api/v1/auth/dev-login").permitAll();
+                        } else {
+                            auth.requestMatchers("/api/v1/auth/dev-login").denyAll();
+                        }
                         // Swagger & OpenAPI documentation: disabled in prod profile (NFR-08 / SEC-06)
                         if (isProd) {
                             auth.requestMatchers(

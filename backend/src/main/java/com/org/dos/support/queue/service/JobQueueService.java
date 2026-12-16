@@ -248,9 +248,16 @@ public class JobQueueService {
     @Transactional
     public void recordFailure(String jobId, String workerId, String errorMessage, boolean retryable,
             int defaultMaxRetries, Duration initialBackoff, Duration maxBackoff, double backoffMultiplier) {
+        recordFailureAndReturnStatus(jobId, workerId, errorMessage, retryable,
+                defaultMaxRetries, initialBackoff, maxBackoff, backoffMultiplier);
+    }
+
+    @Transactional
+    public JobStatus recordFailureAndReturnStatus(String jobId, String workerId, String errorMessage, boolean retryable,
+            int defaultMaxRetries, Duration initialBackoff, Duration maxBackoff, double backoffMultiplier) {
         Optional<JobQueueBackup> optionalJob = backupRepository.findByJobId(jobId);
         if (optionalJob.isEmpty()) {
-            return;
+            return null;
         }
         JobQueueBackup job = optionalJob.get();
 
@@ -272,6 +279,7 @@ public class JobQueueService {
                     JobStatus.PROCESSING);
             log.warn("Job [{}] entered terminal DEAD_LETTER state (attempts: {}/{}): {}",
                     jobId, nextRetryCount, allowedMaxRetries, finalError);
+            return JobStatus.DEAD_LETTER;
         } else {
             long delaySeconds = (long) (initialBackoff.toSeconds() * Math.pow(backoffMultiplier, currentRetries));
             if (delaySeconds > maxBackoff.toSeconds()) {
@@ -291,6 +299,7 @@ public class JobQueueService {
                     JobStatus.PROCESSING);
             log.info("Job [{}] recorded as FAILED (attempt {}/{}). Next eligible retry scheduled at {} (+{}s): {}",
                     jobId, nextRetryCount, allowedMaxRetries, nextRetryAt, delaySeconds, errorMessage);
+            return JobStatus.FAILED;
         }
     }
 

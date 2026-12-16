@@ -19,6 +19,7 @@ import com.org.dos.support.ticket.model.TicketStatus;
 import com.org.dos.support.ticket.repository.TicketRepository;
 import com.org.dos.support.ticket.service.TicketService;
 import com.org.dos.support.ticket.statemachine.TicketStateMachineService;
+import com.org.dos.support.triage.client.TransientTriageException;
 import com.org.dos.support.triage.client.TriageClient;
 import com.org.dos.support.triage.dto.ManualTriageOverrideRequest;
 import com.org.dos.support.triage.dto.TriageClassificationResult;
@@ -193,10 +194,17 @@ public class TriageService {
             } else {
                 result = triageClient.classify(prep.ticketSnapshot(), prep.allowedDepartments());
             }
+        } catch (TransientTriageException transientEx) {
+            if (metricsService != null) {
+                metricsService.recordAiTriage(java.time.Duration.ofNanos(System.nanoTime() - startNanos), "FAILED");
+            }
+            log.warn("Transient AI triage failure for ticket [{}]; rethrowing for queue backoff retry: {}",
+                    prep.ticketSnapshot().getTicketNumber(), transientEx.getMessage());
+            throw transientEx;
         } catch (Exception e) {
             result = null;
             errorMessage = e.getMessage() != null ? e.getMessage() : "AI classification failed";
-            log.error("AI classification error for ticket [{}]: {}. Routing to MANUAL_TRIAGE",
+            log.error("Permanent AI classification error for ticket [{}]: {}. Routing to MANUAL_TRIAGE",
                     prep.ticketSnapshot().getTicketNumber(), errorMessage);
         }
 
@@ -210,6 +218,13 @@ public class TriageService {
             metricsService.recordAiTriage(java.time.Duration.ofNanos(System.nanoTime() - startNanos), outcome);
         }
         return savedTriage;
+    }
+
+    /**
+     * Routes a ticket to MANUAL_TRIAGE after transient AI triage retries exhaust into DEAD_LETTER (H-5).
+     */
+    public void routeToManualTriageAfterExhaustedRetries(Long ticketId, String errorMessage) {
+        inTx(() -> completeTriage(ticketId, null, errorMessage, promptVersion));
     }
 
     private TriagePrepContext prepareTriage(Long ticketId) {

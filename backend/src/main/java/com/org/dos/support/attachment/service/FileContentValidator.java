@@ -71,7 +71,7 @@ public class FileContentValidator {
 
         // 1. File Size Verification
         long effectiveMaxSizeBytes = dynamicConfigService != null
-                ? dynamicConfigService.getLong("attachments.max-size-bytes", maxSizeBytes)
+                ? dynamicConfigService.getLong("attachment.max-size-bytes", maxSizeBytes)
                 : maxSizeBytes;
         if (file.getSize() > effectiveMaxSizeBytes) {
             log.warn("Attachment size {} exceeds configured limit of {} bytes", file.getSize(), effectiveMaxSizeBytes);
@@ -140,7 +140,7 @@ public class FileContentValidator {
 
     public void validateAttachmentCount(int existingCount, int incomingCount) {
         int effectiveMaxFiles = dynamicConfigService != null
-                ? dynamicConfigService.getInt("attachments.max-files", maxFiles)
+                ? dynamicConfigService.getInt("attachment.max-count", maxFiles)
                 : maxFiles;
         if (existingCount + incomingCount > effectiveMaxFiles) {
             log.warn("Total attachments ({}) would exceed limit of {}", existingCount + incomingCount, effectiveMaxFiles);

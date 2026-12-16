@@ -11,5 +11,14 @@ public record ReassignTicketRequest(
         String targetUsername,
         String assignedTeam,
         @NotBlank(message = "Reassignment reason is required")
-        String reason
-) {}
+        String reason,
+        Integer expectedVersion
+) {
+    public ReassignTicketRequest(
+            Long targetDepartmentId,
+            String targetUsername,
+            String assignedTeam,
+            String reason) {
+        this(targetDepartmentId, targetUsername, assignedTeam, reason, null);
+    }
+}

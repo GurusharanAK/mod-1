@@ -7,7 +7,10 @@ import com.org.dos.support.attachment.model.AttachmentScanStatus;
 import com.org.dos.support.attachment.model.TicketAttachment;
 import com.org.dos.support.attachment.repository.TicketAttachmentRepository;
 import com.org.dos.support.attachment.service.StorageService;
+import com.org.dos.support.audit.model.AuditChainLock;
+import com.org.dos.support.audit.repository.AuditChainLockRepository;
 import com.org.dos.support.audit.repository.AuditLogRepository;
+import com.org.dos.support.audit.service.AuditHashChainService;
 import com.org.dos.support.auth.model.Role;
 import com.org.dos.support.auth.model.User;
 import com.org.dos.support.auth.repository.RefreshTokenRepository;
@@ -82,6 +85,7 @@ class SlaPauseBusinessHoursAndAutoCloseTest {
     @Autowired private SystemConfigurationRepository configRepository;
     @Autowired private DynamicConfigService dynamicConfigService;
     @Autowired private AuditLogRepository auditLogRepository;
+    @Autowired private AuditChainLockRepository auditChainLockRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private TicketAiOverrideRepository aiOverrideRepository;
     @Autowired private TicketAiTriageRepository triageRepository;
@@ -113,6 +117,9 @@ class SlaPauseBusinessHoursAndAutoCloseTest {
         slaPolicyRepository.deleteAll();
         holidayRepository.deleteAll();
         auditLogRepository.deleteAll();
+        AuditChainLock lock = auditChainLockRepository.findById(1L).orElse(new AuditChainLock(1L));
+        lock.setLastHash(AuditHashChainService.GENESIS_HASH);
+        auditChainLockRepository.saveAndFlush(lock);
         userRepository.deleteAll();
 
         requester = userRepository.save(new User(

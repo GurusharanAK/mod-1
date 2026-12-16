@@ -327,15 +327,49 @@ public class TicketStateMachineService {
                 : "System transition from " + fromStatus + " to " + targetStatus;
 
         Instant now = Instant.now();
-        if (targetStatus == TicketStatus.CLOSED) {
-            int reopenDays = dynamicConfigService != null
-                    ? dynamicConfigService.getInt("ticket.reopen-window-days", 14) : 14;
+        int reopenDays = dynamicConfigService != null
+                ? dynamicConfigService.getInt("ticket.reopen-window-days", 14) : 14;
+
+        if (targetStatus == TicketStatus.RESOLVED) {
+            if (ticket.getResolver() == null && historyActor != null) {
+                ticket.setResolver(historyActor);
+            }
+            ticket.setResolvedAt(now);
+            ticket.setReopenEligibleUntil(now.plus(Duration.ofDays(reopenDays)));
+            Instant autoCloseAt = (slaCalculationService != null)
+                    ? slaCalculationService.calculateAutoClosureDeadlineAndCheckBreach(ticket, now)
+                    : now.plus(Duration.ofDays(5));
+            ticket.setAutoClosureDeadline(autoCloseAt);
+        } else if (targetStatus == TicketStatus.CLOSED) {
             ticket.setClosedAt(now);
             ticket.setReopenEligibleUntil(now.plus(Duration.ofDays(reopenDays)));
             ticket.setAutoClosureDeadline(null);
-        } else if (targetStatus == TicketStatus.PENDING_REQUESTER) {
+        } else if (targetStatus == TicketStatus.REOPENED) {
+            ticket.setResolvedAt(null);
+            ticket.setClosedAt(null);
+            ticket.setAutoClosureDeadline(null);
+            ticket.setReopenEligibleUntil(null);
+        }
+
+        if ((targetStatus == TicketStatus.IN_PROGRESS || targetStatus == TicketStatus.PENDING_REQUESTER || targetStatus == TicketStatus.RESOLVED)
+                && ticket.getFirstRespondedAt() == null) {
+            if (slaCalculationService != null) {
+                slaCalculationService.recordFirstResponse(ticket, historyActor);
+            } else {
+                ticket.setFirstRespondedAt(now);
+            }
+        }
+
+        if (targetStatus == TicketStatus.PENDING_REQUESTER) {
             ticket.setSlaLastPausedAt(now);
             ticket.setPendingRequesterSince(now);
+        } else if (fromStatus == TicketStatus.PENDING_REQUESTER && ticket.getSlaLastPausedAt() != null) {
+            if (slaCalculationService != null) {
+                slaCalculationService.resumeSlaAfterRequesterReply(ticket);
+            } else {
+                ticket.setSlaLastPausedAt(null);
+                ticket.setPendingRequesterSince(null);
+            }
         }
 
         ticket.setStatus(targetStatus);

@@ -12,4 +12,5 @@ public interface IntegrationLinkRepository extends JpaRepository<IntegrationLink
     List<IntegrationLink> findByTicketId(Long ticketId);
     Optional<IntegrationLink> findByTicketIdAndSystemType(Long ticketId, String systemType);
     Optional<IntegrationLink> findBySystemTypeAndExternalKey(String systemType, String externalKey);
+    Optional<IntegrationLink> findBySystemTypeAndExternalId(String systemType, String externalId);
 }

@@ -30,6 +30,7 @@ public enum ErrorCode {
     INVALID_FILE_TYPE(HttpStatus.BAD_REQUEST, "Unsupported file format. Only PNG, JPG, GIF, WEBP allowed"),
     ATTACHMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "Attachment not found"),
     MALWARE_DETECTED(HttpStatus.BAD_REQUEST, "Malware detected in uploaded file"),
+    MALWARE_SCAN_FAILED(HttpStatus.SERVICE_UNAVAILABLE, "Malware scanner unavailable; upload rejected"),
 
     // AI & Integrations (FR-05, FR-22, FR-23)
     AI_TRIAGE_FAILED(HttpStatus.SERVICE_UNAVAILABLE, "AI triage analysis failed"),

@@ -37,7 +37,7 @@ public class SlaBreachEvent {
     @Column(name = "target_type", nullable = false, length = 20)
     private String targetType; // RESPONSE, RESOLUTION
 
-    @Column(name = "threshold_pct")
+    @Column(name = "threshold_pct", nullable = false)
     private Integer thresholdPct;
 
     @Column(name = "occurred_at", nullable = false)
@@ -59,7 +59,7 @@ public class SlaBreachEvent {
         this.slaPolicyId = slaPolicyId;
         this.eventType = eventType;
         this.targetType = targetType;
-        this.thresholdPct = thresholdPct;
+        this.thresholdPct = thresholdPct != null ? thresholdPct : 100;
         this.escalationAction = escalationAction;
         this.occurredAt = Instant.now().truncatedTo(ChronoUnit.MILLIS);
     }

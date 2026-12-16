@@ -14,18 +14,24 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
 /**
- * Service managing tamper-evident audit logging and cryptographic integrity verification.
- * Uses database-backed pessimistic locking to ensure consistent hash chains across multiple instances.
- * Supports both atomic business-operation logging (REQUIRED) and durable failure/security event logging (REQUIRES_NEW).
+ * Service managing tamper-evident audit logging and cryptographic integrity
+ * verification.
+ * Uses database-backed pessimistic locking to ensure consistent hash chains
+ * across multiple instances.
+ * Supports both atomic business-operation logging (REQUIRED) and durable
+ * failure/security event logging (REQUIRES_NEW).
  * Traceability: FR-26, NFR-06, F-14, F-5A2-03
  */
 @Service
@@ -36,6 +42,7 @@ public class AuditService {
     private final AuditLogRepository auditRepository;
     private final AuditHashChainService hashChainService;
     private final AuditChainLockRepository lockRepository;
+    private final TransactionTemplate requiresNewTxTemplate;
 
     @Autowired
     @Lazy
@@ -45,9 +52,25 @@ public class AuditService {
             AuditLogRepository auditRepository,
             AuditHashChainService hashChainService,
             @Autowired(required = false) AuditChainLockRepository lockRepository) {
+        this(auditRepository, hashChainService, lockRepository, null);
+    }
+
+    @Autowired
+    public AuditService(
+            AuditLogRepository auditRepository,
+            AuditHashChainService hashChainService,
+            @Autowired(required = false) AuditChainLockRepository lockRepository,
+            @Autowired(required = false) PlatformTransactionManager transactionManager) {
         this.auditRepository = auditRepository;
         this.hashChainService = hashChainService;
         this.lockRepository = lockRepository;
+        if (transactionManager != null) {
+            TransactionTemplate tt = new TransactionTemplate(transactionManager);
+            tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            this.requiresNewTxTemplate = tt;
+        } else {
+            this.requiresNewTxTemplate = null;
+        }
     }
 
     public void setSelf(AuditService self) {
@@ -75,8 +98,10 @@ public class AuditService {
     }
 
     /**
-     * Appends an audit entry within the current business transaction (Propagation.REQUIRED).
-     * Preserves atomicity with the surrounding business operation: if the business transaction
+     * Appends an audit entry within the current business transaction
+     * (Propagation.REQUIRED).
+     * Preserves atomicity with the surrounding business operation: if the business
+     * transaction
      * rolls back, the audit record also rolls back.
      */
     @Transactional(propagation = Propagation.REQUIRED, isolation = Isolation.READ_COMMITTED)
@@ -106,9 +131,12 @@ public class AuditService {
     }
 
     /**
-     * Appends a failure, rejection, or error audit entry in an independent transaction (Propagation.REQUIRES_NEW).
-     * Ensures that failure records survive rollback of the originating business transaction.
-     * Intercepted by Spring transaction proxy to suspend the outer business transaction.
+     * Appends a failure, rejection, or error audit entry in an independent
+     * transaction (Propagation.REQUIRES_NEW).
+     * Ensures that failure records survive rollback of the originating business
+     * transaction.
+     * Intercepted by Spring transaction proxy to suspend the outer business
+     * transaction.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
     public AuditLog logFailureEvent(
@@ -137,7 +165,8 @@ public class AuditService {
     }
 
     /**
-     * Appends a security audit entry (e.g. authentication failure, authorization rejection,
+     * Appends a security audit entry (e.g. authentication failure, authorization
+     * rejection,
      * token tampering) in an independent transaction (Propagation.REQUIRES_NEW).
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
@@ -168,8 +197,10 @@ public class AuditService {
 
     /**
      * Core append logic shared across propagation boundaries.
-     * Acquires pessimistic database lock on audit_chain_lock, fetches the latest committed hash,
-     * canonicalizes details, computes the deterministic SHA-256 hash, and performs a single atomic INSERT.
+     * Acquires pessimistic database lock on audit_chain_lock, fetches the latest
+     * committed hash,
+     * canonicalizes details, computes the deterministic SHA-256 hash, and performs
+     * a single atomic INSERT.
      */
     private AuditLog doAppendLog(
             String entityType,
@@ -181,11 +212,17 @@ public class AuditService {
             Object details) {
 
         // 1. Database-backed pessimistic locking across all instances
-        acquireChainLock();
+        AuditChainLock lock = acquireChainLock();
 
-        // 2. Fetch the latest committed entry to determine previous hash
-        Optional<AuditLog> latest = auditRepository.findTopByOrderByIdDesc();
-        String previousHash = latest.map(AuditLog::getCurrentHash).orElse(AuditHashChainService.GENESIS_HASH);
+        // 2. Determine previous hash from the FOR UPDATE locked chain head row (avoids
+        // MySQL REPEATABLE_READ MVCC stale reads)
+        String previousHash;
+        if (lock != null && lock.getLastHash() != null && !lock.getLastHash().isBlank()) {
+            previousHash = lock.getLastHash();
+        } else {
+            Optional<AuditLog> latest = auditRepository.findTopByOrderByIdDesc();
+            previousHash = latest.map(AuditLog::getCurrentHash).orElse(AuditHashChainService.GENESIS_HASH);
+        }
 
         // 3. Generate deterministic single-INSERT fields (no post-insert UPDATE)
         String normalizedActorId = actorId != null ? actorId : "SYSTEM";
@@ -204,8 +241,7 @@ public class AuditService {
                 normalizedActorType,
                 actorRole,
                 canonicalDetails,
-                createdAt
-        );
+                createdAt);
 
         AuditLog entry = new AuditLog(
                 eventUuid,
@@ -218,9 +254,14 @@ public class AuditService {
                 canonicalDetails,
                 previousHash,
                 currentHash,
-                createdAt
-        );
+                createdAt);
         entry = auditRepository.saveAndFlush(entry);
+
+        if (lock != null) {
+            lock.setLastHash(currentHash);
+            lock.setLastLockedAt(Instant.now());
+            lockRepository.saveAndFlush(lock);
+        }
 
         log.debug("Appended audit log [ID: {}] {} on {} [{}] by [{}] - Hash: {}",
                 entry.getId(), action, entityType, entityId, actorId, currentHash.substring(0, 16));
@@ -228,22 +269,31 @@ public class AuditService {
         return entry;
     }
 
-    private void acquireChainLock() {
-        if (lockRepository != null) {
-            Optional<AuditChainLock> lockOpt = lockRepository.findByIdForUpdate(1L);
-            if (lockOpt.isEmpty()) {
-                try {
-                    lockRepository.saveAndFlush(new AuditChainLock(1L));
-                } catch (Exception ignored) {
-                    // Handled if created concurrently
-                }
-                lockOpt = lockRepository.findByIdForUpdate(1L);
-            }
-            lockOpt.ifPresent(lock -> {
-                lock.setLastLockedAt(Instant.now());
-                lockRepository.save(lock);
-            });
+    private AuditChainLock acquireChainLock() {
+        if (lockRepository == null) {
+            return null;
         }
+        Optional<AuditChainLock> lockOpt = lockRepository.findByIdForUpdate(1L);
+        if (lockOpt.isEmpty()) {
+            String headHash = auditRepository.findTopByOrderByIdDesc()
+                    .map(AuditLog::getCurrentHash)
+                    .orElse(AuditHashChainService.GENESIS_HASH);
+            try {
+                if (requiresNewTxTemplate != null) {
+                    requiresNewTxTemplate.executeWithoutResult(status -> {
+                        if (!lockRepository.existsById(1L)) {
+                            lockRepository.saveAndFlush(new AuditChainLock(1L, headHash));
+                        }
+                    });
+                } else {
+                    lockRepository.saveAndFlush(new AuditChainLock(1L, headHash));
+                }
+            } catch (Exception ignored) {
+                // Handled if created concurrently by another thread/node
+            }
+            lockOpt = lockRepository.findByIdForUpdate(1L);
+        }
+        return lockOpt.orElse(null);
     }
 
     /**
@@ -259,7 +309,8 @@ public class AuditService {
 
         org.springframework.data.domain.Page<AuditLog> page;
         do {
-            page = auditRepository.findAllByOrderByIdAsc(org.springframework.data.domain.PageRequest.of(pageNum, pageSize));
+            page = auditRepository
+                    .findAllByOrderByIdAsc(org.springframework.data.domain.PageRequest.of(pageNum, pageSize));
             if (pageNum == 0 && page.isEmpty()) {
                 return new AuditVerificationResponse(true, 0, null, "Audit log is empty; genesis valid.");
             }
@@ -272,8 +323,7 @@ public class AuditService {
                             false,
                             checkedCount,
                             entry.getId(),
-                            String.format("Chain linkage broken at ID %d: previous hash mismatch", entry.getId())
-                    );
+                            String.format("Chain linkage broken at ID %d: previous hash mismatch", entry.getId()));
                 }
 
                 String computedHash = hashChainService.computeEntryHash(
@@ -286,8 +336,7 @@ public class AuditService {
                         entry.getActorType(),
                         entry.getActorRole(),
                         entry.getDetails(),
-                        entry.getCreatedAt()
-                );
+                        entry.getCreatedAt());
 
                 if (!computedHash.equals(entry.getCurrentHash())) {
                     log.error("Audit entry tampering detected at ID [{}]: stored hash [{}] != recomputed hash [{}]",
@@ -296,8 +345,9 @@ public class AuditService {
                             false,
                             checkedCount,
                             entry.getId(),
-                            String.format("Data tampering detected at ID %d: entry content does not match cryptographic hash", entry.getId())
-                    );
+                            String.format(
+                                    "Data tampering detected at ID %d: entry content does not match cryptographic hash",
+                                    entry.getId()));
                 }
 
                 expectedPreviousHash = entry.getCurrentHash();
@@ -311,8 +361,8 @@ public class AuditService {
                 true,
                 checkedCount,
                 null,
-                String.format("Cryptographic hash chain is fully valid and untampered across %d entries.", checkedCount)
-        );
+                String.format("Cryptographic hash chain is fully valid and untampered across %d entries.",
+                        checkedCount));
     }
 
     /**
@@ -349,7 +399,6 @@ public class AuditService {
                 entry.getDetails(),
                 entry.getPreviousHash(),
                 entry.getCurrentHash(),
-                entry.getCreatedAt()
-        );
+                entry.getCreatedAt());
     }
 }

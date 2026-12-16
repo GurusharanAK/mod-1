@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.org.dos.support.common.error.BusinessException;
 import com.org.dos.support.common.error.ErrorCode;
 import com.org.dos.support.queue.model.JobQueueBackup;
+import com.org.dos.support.queue.model.JobStatus;
 import com.org.dos.support.queue.repository.JobQueueBackupRepository;
 import com.org.dos.support.queue.service.JobHeartbeat;
 import com.org.dos.support.queue.service.JobQueueService;
@@ -173,7 +174,7 @@ public class TriageQueueWorker {
         } catch (Exception e) {
             log.error("Failed to process triage job [{}]: {}", jobId, e.getMessage());
             boolean retryable = isRetryableException(e);
-            jobQueueService.recordFailure(
+            JobStatus finalStatus = jobQueueService.recordFailureAndReturnStatus(
                     jobId,
                     workerId,
                     e.getMessage(),
@@ -183,6 +184,17 @@ public class TriageQueueWorker {
                     Duration.ofSeconds(retryMaxDelaySeconds),
                     retryBackoffMultiplier
             );
+            if (finalStatus == JobStatus.DEAD_LETTER) {
+                long ticketId = extractTicketId(payloadJson);
+                if (ticketId > 0) {
+                    try {
+                        triageService.routeToManualTriageAfterExhaustedRetries(ticketId, e.getMessage());
+                    } catch (Exception manualEx) {
+                        log.warn("Failed to route ticket [{}] to MANUAL_TRIAGE after DLQ: {}",
+                                ticketId, manualEx.getMessage());
+                    }
+                }
+            }
         }
     }
 
@@ -299,6 +311,15 @@ public class TriageQueueWorker {
             log.warn("Redis triage queue poll failed; DB backup sweep will recover pending jobs: {}", e.getMessage());
         } else {
             log.debug("Redis triage poll skipped or failed: {}", e.getMessage());
+        }
+    }
+
+    private long extractTicketId(String rawJson) {
+        try {
+            JsonNode node = objectMapper.readTree(rawJson);
+            return node.path("ticketId").asLong(-1L);
+        } catch (Exception e) {
+            return -1L;
         }
     }
 

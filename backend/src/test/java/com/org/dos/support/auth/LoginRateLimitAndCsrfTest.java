@@ -1,7 +1,10 @@
 package com.org.dos.support.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.org.dos.support.audit.model.AuditChainLock;
+import com.org.dos.support.audit.repository.AuditChainLockRepository;
 import com.org.dos.support.audit.repository.AuditLogRepository;
+import com.org.dos.support.audit.service.AuditHashChainService;
 import com.org.dos.support.auth.dto.LoginRequest;
 import com.org.dos.support.auth.model.Role;
 import com.org.dos.support.auth.model.User;
@@ -55,6 +58,7 @@ class LoginRateLimitAndCsrfTest {
     @Autowired private RefreshTokenRepository refreshTokenRepository;
     @Autowired private TicketRepository ticketRepository;
     @Autowired private AuditLogRepository auditLogRepository;
+    @Autowired private AuditChainLockRepository auditChainLockRepository;
     @Autowired private PasswordEncoder passwordEncoder;
 
     private User testUser;
@@ -66,6 +70,9 @@ class LoginRateLimitAndCsrfTest {
         ticketRepository.deleteAll();
         userRepository.deleteAll();
         auditLogRepository.deleteAll();
+        AuditChainLock lock = auditChainLockRepository.findById(1L).orElse(new AuditChainLock(1L));
+        lock.setLastHash(AuditHashChainService.GENESIS_HASH);
+        auditChainLockRepository.saveAndFlush(lock);
 
         testUser = userRepository.save(new User(
                 "sec_user",

@@ -10,5 +10,10 @@ import jakarta.validation.constraints.NotBlank;
 public record EscalateTicketRequest(
         @NotBlank(message = "Escalation reason is required")
         String escalationReason,
-        TicketPriority newPriority
-) {}
+        TicketPriority newPriority,
+        Integer expectedVersion
+) {
+    public EscalateTicketRequest(String escalationReason, TicketPriority newPriority) {
+        this(escalationReason, newPriority, null);
+    }
+}

@@ -15,6 +15,8 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
@@ -33,6 +35,8 @@ import java.util.Arrays;
 @RequestMapping("/api/v1/auth")
 @Tag(name = "Authentication", description = "Endpoints for JWT login, refresh token rotation, and logout")
 public class AuthController {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
 
     private final AuthService authService;
     private final UserContext userContext;
@@ -54,6 +58,10 @@ public class AuthController {
         this.cookieSecure = cookieSecure;
         this.cookieSameSite = cookieSameSite;
         this.environment = environment;
+        if (environment != null && Arrays.asList(environment.getActiveProfiles()).contains("prod") && !cookieSecure) {
+            log.warn("SECURITY WARNING: 'prod' profile is running with dos.auth.cookie-secure=false. "
+                    + "Ensure HTTPS/TLS termination and COOKIE_SECURE=true in production deployments.");
+        }
     }
 
     @PostMapping("/login")
@@ -140,7 +148,7 @@ public class AuthController {
                 return true;
             }
         }
-        return Arrays.asList(environment.getActiveProfiles()).contains("prod");
+        return false;
     }
 
     private void setRefreshTokenCookie(HttpServletRequest request, HttpServletResponse response, String token, long maxAgeSeconds) {

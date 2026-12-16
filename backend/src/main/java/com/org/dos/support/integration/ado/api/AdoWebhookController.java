@@ -27,6 +27,7 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Inbound webhook handler for Azure DevOps Service Hook status updates with signature check,
@@ -110,7 +111,14 @@ public class AdoWebhookController {
         }
 
         final String resolvedKey = workItemKey;
-        IntegrationLink link = linkRepository.findBySystemTypeAndExternalKey("AZURE_DEVOPS", resolvedKey)
+        final String normalizedNumericId = normalizeNumericWorkItemId(resolvedKey);
+        IntegrationLink link = (normalizedNumericId != null
+                ? linkRepository.findBySystemTypeAndExternalId("AZURE_DEVOPS", normalizedNumericId)
+                : Optional.<IntegrationLink>empty())
+                .or(() -> linkRepository.findBySystemTypeAndExternalKey("AZURE_DEVOPS", resolvedKey))
+                .or(() -> normalizedNumericId != null
+                        ? linkRepository.findBySystemTypeAndExternalKey("AZURE_DEVOPS", "ADO-" + normalizedNumericId)
+                        : Optional.empty())
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND,
                         "No linked ticket for Azure DevOps work item: " + resolvedKey));
 
@@ -186,5 +194,18 @@ public class AdoWebhookController {
             case "NEW", "REOPENED" -> TicketStatus.REOPENED;
             default -> null;
         };
+    }
+
+    private String normalizeNumericWorkItemId(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("#")) {
+            trimmed = trimmed.substring(1).trim();
+        } else if (trimmed.toUpperCase().startsWith("ADO-")) {
+            trimmed = trimmed.substring(4).trim();
+        }
+        return trimmed.chars().allMatch(Character::isDigit) && !trimmed.isEmpty() ? trimmed : null;
     }
 }

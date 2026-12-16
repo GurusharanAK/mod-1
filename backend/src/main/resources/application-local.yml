@@ -27,6 +27,10 @@ dos:
     max-failed-attempts: 5
     lockout-duration-ms: 900000
     dev-login-enabled: true
+  storage:
+    s3:
+      access-key: ${S3_ACCESS_KEY:minioadmin}
+      secret-key: ${S3_SECRET_KEY:minioadmin}
   triage:
     ai:
       confidence-threshold: 0.75

@@ -2,7 +2,10 @@ package com.org.dos.support.p0;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.org.dos.support.audit.model.AuditLog;
+import com.org.dos.support.audit.model.AuditChainLock;
+import com.org.dos.support.audit.repository.AuditChainLockRepository;
 import com.org.dos.support.audit.repository.AuditLogRepository;
+import com.org.dos.support.audit.service.AuditHashChainService;
 import com.org.dos.support.audit.service.AuditService;
 import com.org.dos.support.auth.dto.ChangePasswordRequest;
 import com.org.dos.support.auth.dto.LoginRequest;
@@ -85,6 +88,9 @@ class MilestoneP0VerificationIntegrationTest {
     private AuditLogRepository auditLogRepository;
 
     @Autowired
+    private AuditChainLockRepository auditChainLockRepository;
+
+    @Autowired
     private AuditService auditService;
 
     @Autowired
@@ -108,6 +114,9 @@ class MilestoneP0VerificationIntegrationTest {
     @BeforeEach
     void setUp() {
         auditLogRepository.deleteAll();
+        AuditChainLock lock = auditChainLockRepository.findById(1L).orElse(new AuditChainLock(1L));
+        lock.setLastHash(AuditHashChainService.GENESIS_HASH);
+        auditChainLockRepository.saveAndFlush(lock);
         historyRepository.deleteAll();
         ticketRepository.deleteAll();
         refreshTokenRepository.deleteAll();

@@ -11,6 +11,10 @@ dos:
   auth:
     dev-login-enabled: true # FR-42: Dev login enabled in dev profile
     jwt-secret: c2VjdXJlX2p3dF9zZWNyZXRfa2V5X2Zvcl9kb3Nfc3VwcG9ydF9idWdfcmFpc2luZ19hcHBsaWNhdGlvbl8yMDI2IQ==
+  storage:
+    s3:
+      access-key: ${S3_ACCESS_KEY:minioadmin}
+      secret-key: ${S3_SECRET_KEY:minioadmin}
   integrations:
     assignment:
       webhook:

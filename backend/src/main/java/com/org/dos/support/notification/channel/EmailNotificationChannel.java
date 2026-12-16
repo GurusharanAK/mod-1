@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.stereotype.Component;
 
 /**
@@ -45,7 +46,8 @@ public class EmailNotificationChannel implements NotificationChannel {
         if (payload.recipient() == null || !payload.recipient().contains("@")) {
             return DeliveryResult.skipped("Invalid or empty email recipient");
         }
-        if (mailSender == null) {
+        if (mailSender == null || (mailSender instanceof JavaMailSenderImpl impl
+                && (impl.getHost() == null || impl.getHost().isBlank()))) {
             log.debug("JavaMailSender unconfigured; skipped email [{}] to [{}]",
                     payload.subject(), payload.recipient());
             return DeliveryResult.skipped("SMTP host not configured");

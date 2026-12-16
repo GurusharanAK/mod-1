@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.org.dos.support.common.error.BusinessException;
 import com.org.dos.support.common.error.ErrorCode;
+import com.org.dos.support.notification.model.NotificationDelivery;
 import com.org.dos.support.queue.model.JobQueueBackup;
 import com.org.dos.support.queue.service.JobHeartbeat;
 import com.org.dos.support.queue.service.JobQueueService;
@@ -158,27 +159,41 @@ public class NotificationDispatchWorker {
     }
 
     public void processJobPayload(String payloadJson) {
+        Long ticketId;
+        String ticketNumber;
+        Long ruleId;
+        String eventType;
+        String channel;
+        String recipient;
+        String subject;
+        String message;
+
         try {
             JsonNode node = objectMapper.readTree(payloadJson);
-            Long ticketId = node.hasNonNull("ticketId") ? node.get("ticketId").asLong() : null;
-            String ticketNumber = node.path("ticketNumber").asText("SYSTEM");
-            Long ruleId = node.hasNonNull("ruleId") ? node.get("ruleId").asLong() : null;
-            String eventType = node.path("eventType").asText("");
-            String channel = node.path("channel").asText("EMAIL");
-            String recipient = node.path("recipient").asText("");
-            String subject = node.path("subject").asText("");
-            String message = node.path("message").asText("");
+            ticketId = node.hasNonNull("ticketId") ? node.get("ticketId").asLong() : null;
+            ticketNumber = node.path("ticketNumber").asText("SYSTEM");
+            ruleId = node.hasNonNull("ruleId") ? node.get("ruleId").asLong() : null;
+            eventType = node.path("eventType").asText("");
+            channel = node.path("channel").asText("EMAIL");
+            recipient = node.path("recipient").asText("");
+            subject = node.path("subject").asText("");
+            message = node.path("message").asText("");
 
             if (eventType.isBlank() || recipient.isBlank()) {
                 throw new BusinessException(ErrorCode.VALIDATION_FAILED,
                         "Notification job missing required eventType or recipient");
             }
-
-            notificationService.deliverImmediate(ticketId, ticketNumber, ruleId, eventType, channel, recipient, subject, message);
         } catch (BusinessException be) {
             throw be;
         } catch (Exception e) {
             throw new BusinessException(ErrorCode.VALIDATION_FAILED, "Invalid notification job payload: " + e.getMessage());
+        }
+
+        NotificationDelivery delivery = notificationService.deliverImmediate(
+                ticketId, ticketNumber, ruleId, eventType, channel, recipient, subject, message);
+        if (delivery != null && "FAILED".equalsIgnoreCase(delivery.getStatus())) {
+            throw new BusinessException(ErrorCode.INTEGRATION_UNAVAILABLE,
+                    "Notification delivery failed: " + delivery.getErrorMessage());
         }
     }
 

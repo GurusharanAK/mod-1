@@ -156,14 +156,14 @@ class RbacSecurityIntegrationTest {
     }
 
     @Test
-    @DisplayName("SEC-02: Dev login endpoint is disabled when dev profile is inactive")
+    @DisplayName("SEC-02: Dev login endpoint is denied when dev profile is inactive")
     void testDevLoginEndpointDisabledOutsideDevProfile() throws Exception {
         DevLoginRequest devRequest = new DevLoginRequest("ADMIN");
 
         mockMvc.perform(post("/api/v1/auth/dev-login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(devRequest)))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

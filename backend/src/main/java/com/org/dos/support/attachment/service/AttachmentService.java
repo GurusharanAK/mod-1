@@ -134,13 +134,19 @@ public class AttachmentService {
                 if (malwareScanner != null) {
                     MalwareScanner.ScanResult scanResult = malwareScanner.scan(
                             effectiveBytes, file.getOriginalFilename(), result.detectedContentType());
-                    if (scanResult != null && scanResult.status() == AttachmentScanStatus.INFECTED) {
+                    if (scanResult == null || scanResult.status() == null) {
+                        throw new BusinessException(ErrorCode.MALWARE_SCAN_FAILED,
+                                "Malware scanner returned empty result; upload rejected");
+                    }
+                    if (scanResult.status() == AttachmentScanStatus.INFECTED) {
                         throw new BusinessException(ErrorCode.MALWARE_DETECTED,
                                 "Attachment rejected by malware scanner: " + scanResult.detail());
                     }
-                    if (scanResult != null && scanResult.status() != null) {
-                        scanStatus = scanResult.status();
+                    if (scanResult.status() != AttachmentScanStatus.CLEAN) {
+                        throw new BusinessException(ErrorCode.MALWARE_SCAN_FAILED,
+                                "Malware scan failed (" + scanResult.status() + "): " + scanResult.detail());
                     }
+                    scanStatus = scanResult.status();
                 }
 
                 String safeFileName = sanitizeFileName(file.getOriginalFilename());

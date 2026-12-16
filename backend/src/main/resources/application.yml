@@ -9,8 +9,11 @@ spring:
     name: dos-support-module01
   lifecycle:
     timeout-per-shutdown-phase: 30s
-  profiles:
-    active: dev
+
+  mail:
+    port: ${SPRING_MAIL_PORT:587}
+    username: ${SPRING_MAIL_USERNAME:}
+    password: ${SPRING_MAIL_PASSWORD:}
 
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/dos_support?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
@@ -107,8 +110,8 @@ dos:
     s3:
       endpoint: ${S3_ENDPOINT:http://localhost:9000}
       region: ${S3_REGION:us-east-1}
-      access-key: ${S3_ACCESS_KEY:minioadmin}
-      secret-key: ${S3_SECRET_KEY:minioadmin}
+      access-key: ${S3_ACCESS_KEY:}
+      secret-key: ${S3_SECRET_KEY:}
       bucket: ${S3_BUCKET:dos-attachments}
       presigned-url-expiration-seconds: 900 # 15 minutes
   ai:
@@ -116,7 +119,7 @@ dos:
     api-key: ${ANTHROPIC_API_KEY:${AI_API_KEY:${DOS_AI_API_KEY:}}}
     gemini:
       api-key: ${GEMINI_API_KEY:}
-      model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
+      model: ${GEMINI_MODEL:gemini-2.5-flash-lite}
       base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
       timeout-seconds: ${GEMINI_TIMEOUT_SECONDS:30}
   triage:
@@ -157,6 +160,9 @@ management:
   endpoint:
     health:
       show-details: always
+  health:
+    mail:
+      enabled: ${SPRING_MAIL_HEALTH_ENABLED:false}
   prometheus:
     metrics:
       export:
@@ -186,6 +192,8 @@ springdoc:
     enabled: false
 
 dos:
+  auth:
+    cookie-secure: ${COOKIE_SECURE:true}
   storage:
     type: ${STORAGE_TYPE:s3}
   integrations:

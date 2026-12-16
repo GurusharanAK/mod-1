@@ -405,7 +405,7 @@ public class TicketLifecycleAndSlaRuntimeVerificationTest {
                                 requester1.getEmail(), requester1.getDepartment(), requester1.getLocation(), null);
                 ticket.setStatus(TicketStatus.IN_PROGRESS);
                 ticket.setAssignedUser(resolver);
-                ticket.setPriority(TicketPriority.P2);
+                ticket.setPriority(TicketPriority.P1);
                 ticket = ticketRepository.save(ticket);
                 slaCalculationService.applySlaToTicket(ticket);
 
@@ -437,8 +437,11 @@ public class TicketLifecycleAndSlaRuntimeVerificationTest {
                 assertNull(resumedTicket.getSlaLastPausedAt());
                 assertThat(resumedTicket.getSlaPausedTotalSeconds()).isGreaterThanOrEqualTo(1);
 
-                // Deadlines must have shifted forward by at least 1 second
-                assertTrue(resumedTicket.getResponseDeadline().isAfter(originalResponseDeadline));
+                // responseDeadline stays unchanged once firstRespondedAt is recorded;
+                // resolutionDeadline shifts forward
+                assertEquals(
+                                originalResponseDeadline.truncatedTo(java.time.temporal.ChronoUnit.MILLIS),
+                                resumedTicket.getResponseDeadline().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
                 assertTrue(resumedTicket.getResolutionDeadline().isAfter(originalResolutionDeadline));
         }
 

@@ -15,7 +15,7 @@ public class SlaPolicyDocument {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "version_number", nullable = false)
+    @Column(name = "version_number", nullable = false, unique = true)
     private int versionNumber;
 
     @Column(name = "file_name", nullable = false, length = 255)
@@ -33,7 +33,7 @@ public class SlaPolicyDocument {
     @Column(name = "storage_key", nullable = false, length = 500)
     private String storageKey;
 
-    @Column(name = "extracted_text", nullable = false, columnDefinition = "TEXT")
+    @Column(name = "extracted_text", nullable = false, columnDefinition = "MEDIUMTEXT")
     private String extractedText;
 
     @Column(name = "is_active", nullable = false)
