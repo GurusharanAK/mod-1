@@ -25,6 +25,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
@@ -146,6 +147,7 @@ public class TicketService {
         // 4. Process and persist attachments (FR-02, FR-27, NFR-01, F-5A1-01)
         List<TicketAttachment> savedAttachments = List.of();
         List<String> newlyUploadedKeys = new ArrayList<>();
+        attachmentService.registerRollbackCompensation(newlyUploadedKeys, ticket.getId());
         try {
             if (attachments != null && attachments.length > 0) {
                 savedAttachments = attachmentService.processAndStoreAttachments(ticket, attachments, requester, newlyUploadedKeys);
@@ -166,10 +168,15 @@ public class TicketService {
             );
             jobQueueService.enqueue(TRIAGE_QUEUE, jobId, queuePayload);
         } catch (Throwable t) {
-            if (!newlyUploadedKeys.isEmpty()) {
+            if (!TransactionSynchronizationManager.isSynchronizationActive() && !newlyUploadedKeys.isEmpty()) {
+                List<String> keysToClean;
+                synchronized (newlyUploadedKeys) {
+                    keysToClean = new ArrayList<>(newlyUploadedKeys);
+                    newlyUploadedKeys.clear();
+                }
                 log.warn("Compensating cleanup triggered for ticket [{}] due to post-upload failure: {}",
                         ticket.getTicketNumber(), t.getMessage());
-                attachmentService.cleanupOrphanObjects(newlyUploadedKeys, ticket.getId());
+                attachmentService.cleanupOrphanObjects(keysToClean, ticket.getId());
             }
             throw t;
         }
@@ -217,6 +224,7 @@ public class TicketService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.ACCESS_DENIED, "User not found"));
 
         List<String> uploadedKeys = new ArrayList<>();
+        attachmentService.registerRollbackCompensation(uploadedKeys, ticket.getId());
         List<TicketAttachment> added = attachmentService.processAndStoreAttachments(ticket, files, uploader, uploadedKeys);
         ticketRepository.save(ticket);
 

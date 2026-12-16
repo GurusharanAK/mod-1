@@ -100,9 +100,9 @@ public class AttachmentService {
 
         validator.validateAttachmentCount(ticket.getAttachments().size(), files.length);
 
-        List<String> currentUploadedKeys = new ArrayList<>();
+        final List<String> trackedKeys = (outUploadedKeys != null) ? outUploadedKeys : new ArrayList<>();
         List<TicketAttachment> savedList = new ArrayList<>();
-        registerRollbackCompensation(currentUploadedKeys, ticket.getId());
+        registerRollbackCompensation(trackedKeys, ticket.getId());
 
         try {
             for (MultipartFile file : files) {
@@ -161,9 +161,8 @@ public class AttachmentService {
                         new ByteArrayInputStream(effectiveBytes),
                         result.detectedContentType(),
                         effectiveSize);
-                currentUploadedKeys.add(storageKey);
-                if (outUploadedKeys != null) {
-                    outUploadedKeys.add(storageKey);
+                synchronized (trackedKeys) {
+                    trackedKeys.add(storageKey);
                 }
 
                 TicketAttachment attachment = new TicketAttachment(
@@ -193,9 +192,19 @@ public class AttachmentService {
 
             return savedList;
         } catch (Throwable t) {
-            log.warn("Attachment processing failed for ticket [{}]. Initiating compensating cleanup of {} uploaded object(s): {}",
-                    ticket.getTicketNumber(), currentUploadedKeys.size(), t.getMessage());
-            cleanupOrphanObjects(currentUploadedKeys, ticket.getId());
+            List<String> keysToClean = List.of();
+            if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+                synchronized (trackedKeys) {
+                    keysToClean = new ArrayList<>(trackedKeys);
+                    trackedKeys.clear();
+                }
+                log.warn("Attachment processing failed for ticket [{}]. Initiating immediate cleanup of {} uploaded object(s): {}",
+                        ticket.getTicketNumber(), keysToClean.size(), t.getMessage());
+                cleanupOrphanObjects(keysToClean, ticket.getId());
+            } else {
+                log.warn("Attachment processing failed for ticket [{}]. Deferring orphan cleanup to transaction rollback: {}",
+                        ticket.getTicketNumber(), t.getMessage());
+            }
             if (auditService != null) {
                 auditService.logFailureEvent("TICKET", ticket.getTicketNumber(), "ATTACHMENT_UPLOAD_FAILED",
                         uploader != null ? uploader.getUsername() : "SYSTEM", "USER", null,
@@ -226,14 +235,21 @@ public class AttachmentService {
 
             try {
                 // Safeguard: Never delete objects referenced by a successfully persisted ticket other than the failed one
-                Optional<TicketAttachment> existing = attachmentRepository.findByStorageKey(key);
-                if (existing.isPresent() && failedTicketId != null
-                        && existing.get().getTicket() != null
-                        && existing.get().getTicket().getId() != null
-                        && !Objects.equals(existing.get().getTicket().getId(), failedTicketId)) {
-                    log.warn("Safeguard triggered: Refusing to delete storage key [{}] referenced by existing ticket [{}]",
-                            key, existing.get().getTicket().getTicketNumber());
-                    continue;
+                try {
+                    Optional<TicketAttachment> existing = attachmentRepository.findByStorageKey(key);
+                    if (existing.isPresent() && failedTicketId != null
+                            && existing.get().getTicket() != null
+                            && existing.get().getTicket().getId() != null
+                            && !Objects.equals(existing.get().getTicket().getId(), failedTicketId)) {
+                        log.warn("Safeguard triggered: Refusing to delete storage key [{}] referenced by existing ticket [{}]",
+                                key, existing.get().getTicket().getTicketNumber());
+                        continue;
+                    }
+                } catch (Exception lookupEx) {
+                    // During transaction afterCompletion(STATUS_ROLLED_BACK), the JPA session/connection may be closed;
+                    // proceed with deleting tracked orphan keys from storage instead of leaking objects.
+                    log.debug("Safeguard repository check skipped during rollback cleanup for key [{}]: {}",
+                            key, lookupEx.getMessage());
                 }
 
                 log.info("Compensating cleanup: Deleting orphaned storage object [{}]", key);
@@ -327,16 +343,40 @@ public class AttachmentService {
         return java.util.Map.of("url", url, "expiresInSeconds", expiresInSeconds);
     }
 
-    private void registerRollbackCompensation(List<String> uploadedKeys, Long ticketId) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCompletion(int status) {
-                    if (status == TransactionSynchronization.STATUS_ROLLED_BACK && !uploadedKeys.isEmpty()) {
-                        cleanupOrphanObjects(uploadedKeys, ticketId);
+    public void registerRollbackCompensation(List<String> uploadedKeys, Long ticketId) {
+        if (uploadedKeys == null || !TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        boolean alreadyRegistered = TransactionSynchronizationManager.getSynchronizations().stream()
+                .anyMatch(s -> s instanceof RollbackCleanupSynchronization rcs && rcs.uploadedKeys == uploadedKeys);
+        if (!alreadyRegistered) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new RollbackCleanupSynchronization(uploadedKeys, ticketId));
+        }
+    }
+
+    private final class RollbackCleanupSynchronization implements TransactionSynchronization {
+        private final List<String> uploadedKeys;
+        private final Long ticketId;
+
+        private RollbackCleanupSynchronization(List<String> uploadedKeys, Long ticketId) {
+            this.uploadedKeys = uploadedKeys;
+            this.ticketId = ticketId;
+        }
+
+        @Override
+        public void afterCompletion(int status) {
+            if (status == TransactionSynchronization.STATUS_ROLLED_BACK) {
+                List<String> keysToClean;
+                synchronized (uploadedKeys) {
+                    if (uploadedKeys.isEmpty()) {
+                        return;
                     }
+                    keysToClean = new ArrayList<>(uploadedKeys);
+                    uploadedKeys.clear();
                 }
-            });
+                cleanupOrphanObjects(keysToClean, ticketId);
+            }
         }
     }
 

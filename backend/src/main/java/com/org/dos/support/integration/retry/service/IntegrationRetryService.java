@@ -176,13 +176,17 @@ public class IntegrationRetryService {
     }
 
     private RetryPrep prepareRetryItem(Long itemId) {
+        return prepareRetryItem(itemId, false);
+    }
+
+    private RetryPrep prepareRetryItem(Long itemId, boolean manual) {
         FailedIntegration item = failedRepository.findWithTicketById(itemId)
                 .or(() -> failedRepository.findById(itemId))
                 .orElse(null);
-        if (item == null || item.isResolved()) {
+        if (item == null || (!manual && item.isResolved())) {
             return null;
         }
-        if (item.getAttemptCount() >= item.getMaxRetries()) {
+        if (!manual && item.getAttemptCount() >= item.getMaxRetries()) {
             log.error("Failed integration [{}] reached max retries ({}); requires manual resolution.", item.getId(),
                     item.getMaxRetries());
             item.setNextRetryAt(null);
@@ -284,12 +288,17 @@ public class IntegrationRetryService {
         }
     }
 
-    private void finalizeRetryItem(Long itemId, RetryPrep prep, Object dispatchResult, Exception dispatchError) {
+    private FailedIntegration finalizeRetryItem(Long itemId, RetryPrep prep, Object dispatchResult, Exception dispatchError) {
+        return finalizeRetryItem(itemId, prep, dispatchResult, dispatchError, false, null);
+    }
+
+    private FailedIntegration finalizeRetryItem(
+            Long itemId, RetryPrep prep, Object dispatchResult, Exception dispatchError, boolean manual, User actor) {
         FailedIntegration item = failedRepository.findWithTicketById(itemId)
                 .or(() -> failedRepository.findById(itemId))
                 .orElse(null);
-        if (item == null || item.isResolved()) {
-            return;
+        if (item == null || (!manual && item.isResolved())) {
+            return null;
         }
         item.setAttemptCount(item.getAttemptCount() + 1);
         long backoffMinutes = (long) Math.pow(2, item.getAttemptCount());
@@ -316,29 +325,45 @@ public class IntegrationRetryService {
             item.setResolved(true);
             item.setResolvedAt(Instant.now());
             item.setNextRetryAt(null);
+            if (manual && actor != null) {
+                item.setResolvedBy(actor);
+            }
             log.info("Integration retry succeeded for [{}]", item.getId());
         } else {
             log.warn("Integration retry failed for [{}]: {}", item.getId(), dispatchError.getMessage());
             item.setErrorMessage(dispatchError.getMessage() != null ? dispatchError.getMessage()
                     : dispatchError.getClass().getSimpleName());
-            if (item.getAttemptCount() >= item.getMaxRetries()) {
+            if (!manual && item.getAttemptCount() >= item.getMaxRetries()) {
                 item.setNextRetryAt(null);
                 handleExhaustedRetries(item);
             }
         }
-        failedRepository.save(item);
+        item = failedRepository.save(item);
+        if (item.getTicket() != null) {
+            item.getTicket().getId();
+            item.getTicket().getTicketNumber();
+        }
+        return item;
     }
 
     private <T> T runInNewTx(java.util.function.Supplier<T> action) {
-        return runInTx(false, action);
+        return runInTx(false, TransactionDefinition.PROPAGATION_REQUIRES_NEW, action);
+    }
+
+    private <T> T runInRequiredTx(java.util.function.Supplier<T> action) {
+        return runInTx(false, TransactionDefinition.PROPAGATION_REQUIRED, action);
     }
 
     private <T> T runInTx(boolean readOnly, java.util.function.Supplier<T> action) {
+        return runInTx(readOnly, TransactionDefinition.PROPAGATION_REQUIRES_NEW, action);
+    }
+
+    private <T> T runInTx(boolean readOnly, int propagationBehavior, java.util.function.Supplier<T> action) {
         if (transactionManager == null) {
             return action.get();
         }
         TransactionTemplate template = new TransactionTemplate(transactionManager);
-        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        template.setPropagationBehavior(propagationBehavior);
         template.setReadOnly(readOnly);
         return template.execute(status -> action.get());
     }
@@ -359,20 +384,32 @@ public class IntegrationRetryService {
      * Manually triggers immediate retry by administrator, even after scheduled
      * retries were exhausted.
      */
-    @Transactional
     public FailedIntegrationResponse manualRetry(Long id, User actor) {
-        FailedIntegration item = failedRepository.findById(id)
-                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND,
-                        "Failed integration not found: " + id));
+        RetryPrep prep = runInRequiredTx(() -> {
+            RetryPrep loaded = prepareRetryItem(id, true);
+            if (loaded == null) {
+                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND,
+                        "Failed integration not found: " + id);
+            }
+            return loaded;
+        });
 
-        executeRetry(item, true);
-        if (item.isResolved()) {
-            item.setResolvedBy(actor);
-            item.setResolvedAt(Instant.now());
-            failedRepository.save(item);
+        Object dispatchResult = null;
+        Exception dispatchError = null;
+        try {
+            log.info("Retrying integration [{}] system [{}] operation [{}] attempt {}/{}...",
+                    prep.itemId(), prep.system(), prep.operation(), prep.nextAttempt(), prep.maxRetries());
+            dispatchResult = invokeExternalDispatch(prep);
+        } catch (Exception ex) {
+            dispatchError = ex;
         }
 
-        return toDto(item);
+        final Object finalResult = dispatchResult;
+        final Exception finalError = dispatchError;
+        return runInRequiredTx(() -> {
+            FailedIntegration updated = finalizeRetryItem(id, prep, finalResult, finalError, true, actor);
+            return toDto(updated);
+        });
     }
 
     /**

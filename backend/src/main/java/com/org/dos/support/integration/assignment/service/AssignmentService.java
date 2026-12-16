@@ -37,7 +37,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.List;
@@ -45,6 +48,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * Service orchestrating ticket assignment, external system dispatch, webhook processing,
@@ -77,6 +81,9 @@ public class AssignmentService {
 
     @Autowired(required = false)
     private EntityManager entityManager;
+
+    @Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
 
     public AssignmentService(
             TicketRepository ticketRepository,
@@ -134,38 +141,55 @@ public class AssignmentService {
     /**
      * Dispatches a classified ticket to the external Assignment System (FR-11).
      */
-    @Transactional
     public AssignmentDispatchResult dispatchTicket(Long ticketId, User actor) {
-        Ticket ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
+        DispatchPrep prep = runInRequiredTx(() -> {
+            Ticket ticket = ticketRepository.findById(ticketId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
+            materializeTicketForClient(ticket);
+            String actorUsername = actor != null ? actor.getUsername() : "SYSTEM";
+            String actorType = actor != null ? "USER" : "SYSTEM";
+            String actorRoles = actor != null ? actor.getRoles().toString() : null;
+            return new DispatchPrep(ticket, "ASSIGN-" + ticket.getTicketNumber(), actorUsername, actorType, actorRoles);
+        });
 
-        String idempotencyKey = "ASSIGN-" + ticket.getTicketNumber();
-
+        AssignmentDispatchResult result = null;
+        Exception dispatchError = null;
         try {
-            AssignmentDispatchResult result = assignmentClient.dispatchTicket(ticket, idempotencyKey);
-            if (ticket.getStatus() == TicketStatus.CLASSIFIED) {
-                stateMachineService.systemTransition(ticket, TicketStatus.ASSIGNMENT_PENDING, actor, "SYSTEM",
-                        "Dispatched to external assignment system");
-            }
-            if (auditService != null) {
-                auditService.logEvent("TICKET", ticket.getTicketNumber(), "ASSIGNMENT_DISPATCHED",
-                        actor != null ? actor.getUsername() : "SYSTEM", actor != null ? "USER" : "SYSTEM",
-                        actor != null ? actor.getRoles().toString() : null,
-                        Map.of("trackingId", result.externalTrackingId() != null ? result.externalTrackingId() : ""));
-            }
-            log.info("Dispatched ticket [{}] to Assignment System: {}", ticket.getTicketNumber(), result.externalTrackingId());
-            return result;
+            result = assignmentClient.dispatchTicket(prep.ticket(), prep.idempotencyKey());
         } catch (Exception ex) {
-            log.error("Failed to dispatch ticket [{}] to Assignment System: {}", ticket.getTicketNumber(), ex.getMessage());
-            retryService.recordFailure(ticket, "ASSIGNMENT_SYSTEM", "DISPATCH",
-                    serializeDispatchPayload(ticket, idempotencyKey), ex.getMessage());
-            if (auditService != null) {
-                auditService.logFailureEvent("TICKET", ticket.getTicketNumber(), "ASSIGNMENT_DISPATCH_FAILED",
-                        actor != null ? actor.getUsername() : "SYSTEM", "INTEGRATION", null,
-                        Map.of("error", ex.getMessage() != null ? ex.getMessage() : "unknown"));
-            }
-            return new AssignmentDispatchResult(false, null, "Failed, queued for retry: " + ex.getMessage());
+            dispatchError = ex;
         }
+
+        final AssignmentDispatchResult finalResult = result;
+        final Exception finalError = dispatchError;
+        return runInRequiredTx(() -> {
+            Ticket managedTicket = ticketRepository.findById(ticketId).orElse(prep.ticket());
+            if (finalError == null) {
+                if (managedTicket.getStatus() == TicketStatus.CLASSIFIED) {
+                    stateMachineService.systemTransition(managedTicket, TicketStatus.ASSIGNMENT_PENDING, actor, "SYSTEM",
+                            "Dispatched to external assignment system");
+                }
+                if (auditService != null) {
+                    auditService.logEvent("TICKET", managedTicket.getTicketNumber(), "ASSIGNMENT_DISPATCHED",
+                            prep.actorUsername(), prep.actorType(), prep.actorRoles(),
+                            Map.of("trackingId", finalResult.externalTrackingId() != null ? finalResult.externalTrackingId() : ""));
+                }
+                log.info("Dispatched ticket [{}] to Assignment System: {}",
+                        managedTicket.getTicketNumber(), finalResult.externalTrackingId());
+                return finalResult;
+            } else {
+                log.error("Failed to dispatch ticket [{}] to Assignment System: {}",
+                        managedTicket.getTicketNumber(), finalError.getMessage());
+                retryService.recordFailure(managedTicket, "ASSIGNMENT_SYSTEM", "DISPATCH",
+                        serializeDispatchPayload(managedTicket, prep.idempotencyKey()), finalError.getMessage());
+                if (auditService != null) {
+                    auditService.logFailureEvent("TICKET", managedTicket.getTicketNumber(), "ASSIGNMENT_DISPATCH_FAILED",
+                            prep.actorUsername(), "INTEGRATION", null,
+                            Map.of("error", finalError.getMessage() != null ? finalError.getMessage() : "unknown"));
+                }
+                return new AssignmentDispatchResult(false, null, "Failed, queued for retry: " + finalError.getMessage());
+            }
+        });
     }
 
     /**
@@ -252,81 +276,92 @@ public class AssignmentService {
     /**
      * Reassigns a ticket to another team, department, or resolver (FR-17).
      */
-    @Transactional
     public void reassignTicket(Long ticketId, ReassignTicketRequest request, User actor) {
         reassignTicket(ticketId, request, null, actor);
     }
 
-    @Transactional
     public void reassignTicket(Long ticketId, ReassignTicketRequest request, String ifMatchHeader, User actor) {
-        Ticket ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
+        ReassignPrep prep = runInRequiredTx(() -> {
+            Ticket ticket = ticketRepository.findById(ticketId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
 
-        validateReassignOrEscalateAccessAndVersion(
-                ticket, actor, ifMatchHeader, request != null ? request.expectedVersion() : null);
+            validateReassignOrEscalateAccessAndVersion(
+                    ticket, actor, ifMatchHeader, request != null ? request.expectedVersion() : null);
 
-        User targetUser = null;
-        if (request.targetUsername() != null && !request.targetUsername().isBlank()) {
-            targetUser = userRepository.findByUsername(request.targetUsername())
-                    .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND, "Target user not found: " + request.targetUsername()));
-            ticket.setAssignedUser(targetUser);
-            ticket.setAssignedUserName(targetUser.getFullName());
-        }
+            User targetUser = null;
+            if (request.targetUsername() != null && !request.targetUsername().isBlank()) {
+                targetUser = userRepository.findByUsername(request.targetUsername())
+                        .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND, "Target user not found: " + request.targetUsername()));
+                ticket.setAssignedUser(targetUser);
+                ticket.setAssignedUserName(targetUser.getFullName());
+            }
 
-        if (request.assignedTeam() != null && !request.assignedTeam().isBlank()) {
-            ticket.setAssignedTeam(request.assignedTeam());
-        }
+            if (request.assignedTeam() != null && !request.assignedTeam().isBlank()) {
+                ticket.setAssignedTeam(request.assignedTeam());
+            }
 
-        if (request.targetDepartmentId() != null) {
-            ticket.setDepartmentId(request.targetDepartmentId());
-        }
+            if (request.targetDepartmentId() != null) {
+                ticket.setDepartmentId(request.targetDepartmentId());
+            }
 
-        ticket.setAssignedAt(Instant.now());
-        if ((ticket.getStatus() == TicketStatus.ASSIGNED || ticket.getStatus() == TicketStatus.IN_PROGRESS)
-                && stateMachineService != null) {
-            stateMachineService.systemTransition(ticket, TicketStatus.ASSIGNMENT_PENDING, actor, "USER",
-                    request.reason() != null && !request.reason().isBlank() ? request.reason() : "Ticket reassigned");
-        }
-        ticketRepository.save(ticket);
+            ticket.setAssignedAt(Instant.now());
+            if ((ticket.getStatus() == TicketStatus.ASSIGNED || ticket.getStatus() == TicketStatus.IN_PROGRESS)
+                    && stateMachineService != null) {
+                stateMachineService.systemTransition(ticket, TicketStatus.ASSIGNMENT_PENDING, actor, "USER",
+                        request.reason() != null && !request.reason().isBlank() ? request.reason() : "Ticket reassigned");
+            }
+            ticket = ticketRepository.save(ticket);
 
-        String reassignKey = "REASSIGN-" + ticket.getTicketNumber() + "-" + UUID.randomUUID().toString().substring(0, 8);
-        try {
-            assignmentClient.dispatchTicket(ticket, reassignKey);
-        } catch (Exception ex) {
-            log.warn("Reassignment dispatch failed for ticket [{}], queued for retry: {}",
-                    ticket.getTicketNumber(), ex.getMessage());
-            retryService.recordFailure(ticket, "ASSIGNMENT_SYSTEM", "DISPATCH",
-                    serializeDispatchPayload(ticket, reassignKey), ex.getMessage());
-        }
-
-        if (notificationService != null) {
-            notificationService.notifyTicketEvent(
-                    "TICKET_REASSIGNED",
+            TicketAssignmentHistory history = new TicketAssignmentHistory(
                     ticket,
-                    "Ticket " + ticket.getTicketNumber() + " reassigned",
-                    "Reassigned to team " + (ticket.getAssignedTeam() != null ? ticket.getAssignedTeam() : "-")
+                    ticket.getAssignedTeam(),
+                    targetUser,
+                    actor,
+                    request.reason()
             );
+            assignmentHistoryRepository.save(history);
+
+            if (auditService != null) {
+                auditService.logEvent("TICKET", ticket.getTicketNumber(), "TICKET_REASSIGNED",
+                        actor.getUsername(), "USER", actor.getRoles().toString(),
+                        Map.of("assignedTeam", ticket.getAssignedTeam() != null ? ticket.getAssignedTeam() : "",
+                                "assignedUser", ticket.getAssignedUserName() != null ? ticket.getAssignedUserName() : "",
+                                "reason", request.reason() != null ? request.reason() : ""));
+            }
+
+            materializeTicketForClient(ticket);
+            String reassignKey = "REASSIGN-" + ticket.getTicketNumber() + "-" + UUID.randomUUID().toString().substring(0, 8);
+            log.info("Ticket [{}] reassigned by [{}] to team [{}] user [{}]. Reason: {}",
+                    ticket.getTicketNumber(), actor.getUsername(), ticket.getAssignedTeam(), ticket.getAssignedUserName(), request.reason());
+            return new ReassignPrep(ticket, reassignKey, ticket.getAssignedTeam());
+        });
+
+        Exception dispatchError = null;
+        try {
+            assignmentClient.dispatchTicket(prep.ticket(), prep.reassignKey());
+        } catch (Exception ex) {
+            dispatchError = ex;
         }
 
-        TicketAssignmentHistory history = new TicketAssignmentHistory(
-                ticket,
-                ticket.getAssignedTeam(),
-                targetUser,
-                actor,
-                request.reason()
-        );
-        assignmentHistoryRepository.save(history);
-
-        if (auditService != null) {
-            auditService.logEvent("TICKET", ticket.getTicketNumber(), "TICKET_REASSIGNED",
-                    actor.getUsername(), "USER", actor.getRoles().toString(),
-                    Map.of("assignedTeam", ticket.getAssignedTeam() != null ? ticket.getAssignedTeam() : "",
-                            "assignedUser", ticket.getAssignedUserName() != null ? ticket.getAssignedUserName() : "",
-                            "reason", request.reason() != null ? request.reason() : ""));
-        }
-
-        log.info("Ticket [{}] reassigned by [{}] to team [{}] user [{}]. Reason: {}",
-                ticket.getTicketNumber(), actor.getUsername(), ticket.getAssignedTeam(), ticket.getAssignedUserName(), request.reason());
+        final Exception finalError = dispatchError;
+        runInRequiredTx(() -> {
+            Ticket managedTicket = ticketRepository.findById(ticketId).orElse(prep.ticket());
+            if (finalError != null) {
+                log.warn("Reassignment dispatch failed for ticket [{}], queued for retry: {}",
+                        managedTicket.getTicketNumber(), finalError.getMessage());
+                retryService.recordFailure(managedTicket, "ASSIGNMENT_SYSTEM", "DISPATCH",
+                        serializeDispatchPayload(managedTicket, prep.reassignKey()), finalError.getMessage());
+            }
+            if (notificationService != null) {
+                notificationService.notifyTicketEvent(
+                        "TICKET_REASSIGNED",
+                        managedTicket,
+                        "Ticket " + managedTicket.getTicketNumber() + " reassigned",
+                        "Reassigned to team " + (prep.assignedTeam() != null ? prep.assignedTeam() : "-")
+                );
+            }
+            return null;
+        });
     }
 
     /**
@@ -615,6 +650,41 @@ public class AssignmentService {
         }
         return false;
     }
+
+    private <T> T runInRequiredTx(Supplier<T> action) {
+        if (transactionManager == null) {
+            return action.get();
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        return template.execute(status -> action.get());
+    }
+
+    private void materializeTicketForClient(Ticket ticket) {
+        ticket.getId();
+        ticket.getTicketNumber();
+        ticket.getTitle();
+        ticket.getDescription();
+        ticket.getSubmissionType();
+        ticket.getCategory();
+        ticket.getAffectedService();
+        ticket.getPriority();
+        ticket.getDepartmentId();
+        ticket.getResponseDeadline();
+        ticket.getResolutionDeadline();
+        ticket.getAssignedTeam();
+        ticket.getAssignedUserName();
+        ticket.getStatus();
+    }
+
+    private record DispatchPrep(
+            Ticket ticket,
+            String idempotencyKey,
+            String actorUsername,
+            String actorType,
+            String actorRoles) {}
+
+    private record ReassignPrep(Ticket ticket, String reassignKey, String assignedTeam) {}
 
     private TicketResponse toTicketResponse(Ticket ticket) {
         return ticketService != null

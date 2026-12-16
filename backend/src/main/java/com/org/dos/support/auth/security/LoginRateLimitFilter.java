@@ -16,19 +16,22 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StreamUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -43,7 +46,33 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(LoginRateLimitFilter.class);
     private static final long WINDOW_MS = 60_000L;
+    private static final long WINDOW_TTL_SECONDS = 65L;
     private static final int MAX_MEMORY_BUCKETS = 10_000;
+    private static final int MAX_LOGIN_BODY_BYTES = 4096;
+
+    private static final DefaultRedisScript<Long> SLIDING_WINDOW_SCRIPT = createSlidingWindowScript();
+
+    private static DefaultRedisScript<Long> createSlidingWindowScript() {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setResultType(Long.class);
+        script.setScriptText("""
+                local key = KEYS[1]
+                local now = tonumber(ARGV[1])
+                local windowMs = tonumber(ARGV[2])
+                local limit = tonumber(ARGV[3])
+                local member = ARGV[4]
+                local ttlSec = tonumber(ARGV[5])
+                redis.call('ZREMRANGEBYSCORE', key, '-inf', now - windowMs)
+                local count = redis.call('ZCARD', key)
+                if count >= limit then
+                  return 0
+                end
+                redis.call('ZADD', key, now, member)
+                redis.call('EXPIRE', key, ttlSec)
+                return 1
+                """);
+        return script;
+    }
 
     private final StringRedisTemplate redisTemplate;
     private final AuditService auditService;
@@ -93,7 +122,15 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
         String username = null;
 
         if (isLogin) {
-            byte[] bodyBytes = StreamUtils.copyToByteArray(request.getInputStream());
+            if (request.getContentLengthLong() > MAX_LOGIN_BODY_BYTES) {
+                rejectPayloadTooLarge(response, path, clientIp);
+                return;
+            }
+            byte[] bodyBytes = readBoundedBody(request.getInputStream(), MAX_LOGIN_BODY_BYTES);
+            if (bodyBytes == null) {
+                rejectPayloadTooLarge(response, path, clientIp);
+                return;
+            }
             downstreamRequest = new CachedBodyRequestWrapper(request, bodyBytes);
             username = extractUsername(bodyBytes);
         }
@@ -122,15 +159,18 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
         long nowMs = System.currentTimeMillis();
         if (redisTemplate != null) {
             try {
-                long cutoffMs = nowMs - WINDOW_MS;
-                redisTemplate.opsForZSet().removeRangeByScore(key, 0, cutoffMs);
-                Long current = redisTemplate.opsForZSet().zCard(key);
-                if (current != null && current >= limit) {
-                    return false;
+                Long allowed = redisTemplate.execute(
+                        SLIDING_WINDOW_SCRIPT,
+                        List.of(key),
+                        String.valueOf(nowMs),
+                        String.valueOf(WINDOW_MS),
+                        String.valueOf(limit),
+                        nowMs + "-" + UUID.randomUUID(),
+                        String.valueOf(WINDOW_TTL_SECONDS)
+                );
+                if (allowed != null) {
+                    return allowed == 1L;
                 }
-                redisTemplate.opsForZSet().add(key, nowMs + "-" + UUID.randomUUID(), nowMs);
-                redisTemplate.expire(key, java.time.Duration.ofSeconds(65));
-                return true;
             } catch (Exception ex) {
                 log.debug("Redis rate-limit fallback for key [{}]: {}", key, ex.getMessage());
             }
@@ -167,6 +207,37 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
         while (!window.isEmpty() && window.peekFirst() <= cutoff) {
             window.pollFirst();
         }
+    }
+
+    private byte[] readBoundedBody(InputStream inputStream, int maxBytes) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.min(maxBytes, 1024));
+        byte[] buffer = new byte[1024];
+        int total = 0;
+        int read;
+        while ((read = inputStream.read(buffer)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                return null;
+            }
+            baos.write(buffer, 0, read);
+        }
+        return baos.toByteArray();
+    }
+
+    private void rejectPayloadTooLarge(HttpServletResponse response, String path, String clientIp) throws IOException {
+        log.warn("Rejected oversized login payload (> {} bytes) on [{}] from ip [{}]",
+                MAX_LOGIN_BODY_BYTES, path, clientIp);
+        response.setStatus(HttpStatus.PAYLOAD_TOO_LARGE.value());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        ErrorResponse body = new ErrorResponse(
+                HttpStatus.PAYLOAD_TOO_LARGE.value(),
+                HttpStatus.PAYLOAD_TOO_LARGE.getReasonPhrase(),
+                "VALIDATION_FAILED",
+                "Login request payload exceeds maximum allowed size of " + MAX_LOGIN_BODY_BYTES + " bytes.",
+                path,
+                null
+        );
+        response.getWriter().write(objectMapper.writeValueAsString(body));
     }
 
     private void rejectRateLimited(HttpServletResponse response, String path, String clientIp, String username, String reason)

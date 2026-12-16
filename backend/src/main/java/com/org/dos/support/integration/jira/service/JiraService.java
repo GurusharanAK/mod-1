@@ -17,11 +17,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Service coordinating Jira issue creation, manual existing-issue linking, and outbound status sync.
@@ -38,6 +42,9 @@ public class JiraService {
     private final IntegrationRetryService retryService;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
 
     public JiraService(
             TicketRepository ticketRepository,
@@ -72,49 +79,71 @@ public class JiraService {
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
 
-    @Transactional
     public JiraIssueResponse createOrLinkIssue(Long ticketId, CreateJiraIssueRequest request, User actor) {
-        Ticket ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
+        JiraCreatePrep prep = runInRequiredTx(() -> {
+            Ticket ticket = ticketRepository.findById(ticketId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
 
-        Optional<IntegrationLink> existing = linkRepository.findByTicketIdAndSystemType(ticketId, "JIRA");
-        if (existing.isPresent()) {
-            IntegrationLink link = existing.get();
-            return new JiraIssueResponse(link.getExternalId(), link.getExternalKey(), link.getExternalUrl(), link.getSyncStatus());
+            Optional<IntegrationLink> existing = linkRepository.findByTicketIdAndSystemType(ticketId, "JIRA");
+            if (existing.isPresent()) {
+                IntegrationLink link = existing.get();
+                return new JiraCreatePrep(null,
+                        new JiraIssueResponse(link.getExternalId(), link.getExternalKey(), link.getExternalUrl(), link.getSyncStatus()),
+                        null);
+            }
+
+            materializeTicketForClient(ticket);
+            return new JiraCreatePrep(ticket, null, "JIRA-" + ticket.getTicketNumber());
+        });
+
+        if (prep.existingResponse() != null) {
+            return prep.existingResponse();
         }
 
-        String idempotencyKey = "JIRA-" + ticket.getTicketNumber();
-
+        JiraIssueResponse response = null;
+        Exception dispatchError = null;
         try {
-            JiraIssueResponse response = jiraClient.createIssue(ticket, request, idempotencyKey);
-            IntegrationLink link = new IntegrationLink(ticket, "JIRA", response.externalId(), response.externalKey(), response.externalUrl());
-            linkRepository.save(link);
-            if (auditService != null) {
-                auditService.logEvent("TICKET", ticket.getTicketNumber(), "JIRA_ISSUE_LINKED",
-                        actor != null ? actor.getUsername() : "SYSTEM", actor != null ? "USER" : "INTEGRATION",
-                        actor != null ? actor.getRoles().toString() : null,
-                        Map.of("externalKey", response.externalKey(), "externalId", response.externalId()));
-            }
-            log.info("Successfully linked Jira issue [{}] to ticket [{}]", response.externalKey(), ticket.getTicketNumber());
-            return response;
+            response = jiraClient.createIssue(prep.ticket(), request, prep.idempotencyKey());
         } catch (Exception ex) {
-            log.error("Jira creation failed for ticket [{}] - recording dead-letter failure without blocking workflow: {}",
-                    ticket.getTicketNumber(), ex.getMessage());
-
-            String payload = serializePayload(Map.of(
-                    "projectKey", request.projectKey() != null ? request.projectKey() : "DOS",
-                    "issueType", request.issueType() != null ? request.issueType() : "Bug",
-                    "summary", request.summary() != null ? request.summary() : ticket.getTitle()
-            ));
-            retryService.recordFailure(ticket, "JIRA", "CREATE", payload, ex.getMessage());
-            if (auditService != null) {
-                auditService.logFailureEvent("TICKET", ticket.getTicketNumber(), "JIRA_LINK_FAILED",
-                        actor != null ? actor.getUsername() : "SYSTEM", "INTEGRATION", null,
-                        Map.of("error", ex.getMessage() != null ? ex.getMessage() : "unknown"));
-            }
-
-            return new JiraIssueResponse("PENDING", "PENDING", null, "FAILED_QUEUED_FOR_RETRY");
+            dispatchError = ex;
         }
+
+        final JiraIssueResponse finalResponse = response;
+        final Exception finalError = dispatchError;
+        return runInRequiredTx(() -> {
+            Ticket managedTicket = ticketRepository.findById(ticketId).orElse(prep.ticket());
+            if (finalError == null) {
+                IntegrationLink link = new IntegrationLink(managedTicket, "JIRA",
+                        finalResponse.externalId(), finalResponse.externalKey(), finalResponse.externalUrl());
+                linkRepository.save(link);
+                if (auditService != null) {
+                    auditService.logEvent("TICKET", managedTicket.getTicketNumber(), "JIRA_ISSUE_LINKED",
+                            actor != null ? actor.getUsername() : "SYSTEM", actor != null ? "USER" : "INTEGRATION",
+                            actor != null ? actor.getRoles().toString() : null,
+                            Map.of("externalKey", finalResponse.externalKey(), "externalId", finalResponse.externalId()));
+                }
+                log.info("Successfully linked Jira issue [{}] to ticket [{}]",
+                        finalResponse.externalKey(), managedTicket.getTicketNumber());
+                return finalResponse;
+            } else {
+                log.error("Jira creation failed for ticket [{}] - recording dead-letter failure without blocking workflow: {}",
+                        managedTicket.getTicketNumber(), finalError.getMessage());
+
+                String payload = serializePayload(Map.of(
+                        "projectKey", request.projectKey() != null ? request.projectKey() : "DOS",
+                        "issueType", request.issueType() != null ? request.issueType() : "Bug",
+                        "summary", request.summary() != null ? request.summary() : managedTicket.getTitle()
+                ));
+                retryService.recordFailure(managedTicket, "JIRA", "CREATE", payload, finalError.getMessage());
+                if (auditService != null) {
+                    auditService.logFailureEvent("TICKET", managedTicket.getTicketNumber(), "JIRA_LINK_FAILED",
+                            actor != null ? actor.getUsername() : "SYSTEM", "INTEGRATION", null,
+                            Map.of("error", finalError.getMessage() != null ? finalError.getMessage() : "unknown"));
+                }
+
+                return new JiraIssueResponse("PENDING", "PENDING", null, "FAILED_QUEUED_FOR_RETRY");
+            }
+        });
     }
 
     @Transactional
@@ -142,28 +171,74 @@ public class JiraService {
         return new JiraIssueResponse(link.getExternalId(), link.getExternalKey(), link.getExternalUrl(), link.getSyncStatus());
     }
 
-    @Transactional
     public void syncStatusToExternal(Long ticketId, User actor) {
-        Ticket ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
+        JiraSyncPrep prep = runInRequiredTx(() -> {
+            Ticket ticket = ticketRepository.findById(ticketId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
 
-        IntegrationLink link = linkRepository.findByTicketIdAndSystemType(ticketId, "JIRA")
-                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND,
-                        "No Jira link found for ticket: " + ticketId));
+            IntegrationLink link = linkRepository.findByTicketIdAndSystemType(ticketId, "JIRA")
+                    .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND,
+                            "No Jira link found for ticket: " + ticketId));
 
+            materializeTicketForClient(ticket);
+            link.getId();
+            link.getExternalId();
+            link.getExternalKey();
+            return new JiraSyncPrep(ticket, link);
+        });
+
+        Exception syncError = null;
         try {
-            jiraClient.syncStatus(link, ticket);
-            link.setSyncStatus("SYNCHRONIZED");
-            link.setLastSyncAt(Instant.now());
-            linkRepository.save(link);
+            jiraClient.syncStatus(prep.link(), prep.ticket());
         } catch (Exception ex) {
-            retryService.recordFailure(ticket, "JIRA", "SYNC_STATUS",
-                    serializePayload(Map.of("externalKey", link.getExternalKey(), "status", ticket.getStatus().name())),
-                    ex.getMessage());
-            link.setSyncStatus("SYNC_PENDING_RETRY");
-            linkRepository.save(link);
+            syncError = ex;
         }
+
+        final Exception finalError = syncError;
+        runInRequiredTx(() -> {
+            Ticket managedTicket = ticketRepository.findById(ticketId).orElse(prep.ticket());
+            IntegrationLink managedLink = linkRepository.findByTicketIdAndSystemType(ticketId, "JIRA")
+                    .orElse(prep.link());
+            if (finalError == null) {
+                managedLink.setSyncStatus("SYNCHRONIZED");
+                managedLink.setLastSyncAt(Instant.now());
+                linkRepository.save(managedLink);
+            } else {
+                retryService.recordFailure(managedTicket, "JIRA", "SYNC_STATUS",
+                        serializePayload(Map.of(
+                                "externalKey", managedLink.getExternalKey(),
+                                "status", managedTicket.getStatus().name())),
+                        finalError.getMessage());
+                managedLink.setSyncStatus("SYNC_PENDING_RETRY");
+                linkRepository.save(managedLink);
+            }
+            return null;
+        });
     }
+
+    private <T> T runInRequiredTx(Supplier<T> action) {
+        if (transactionManager == null) {
+            return action.get();
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        return template.execute(status -> action.get());
+    }
+
+    private void materializeTicketForClient(Ticket ticket) {
+        ticket.getId();
+        ticket.getTicketNumber();
+        ticket.getTitle();
+        ticket.getDescription();
+        ticket.getPriority();
+        ticket.getStatus();
+        ticket.getDepartmentId();
+        ticket.getAssignedTeam();
+    }
+
+    private record JiraCreatePrep(Ticket ticket, JiraIssueResponse existingResponse, String idempotencyKey) {}
+
+    private record JiraSyncPrep(Ticket ticket, IntegrationLink link) {}
 
     private String serializePayload(Map<String, Object> map) {
         try {
