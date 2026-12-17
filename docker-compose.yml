@@ -61,7 +61,7 @@ services:
 
   backend:
     build:
-      context: ./backend
+      context: ./support-backend
       dockerfile: Dockerfile
     container_name: dos-backend
     restart: on-failure

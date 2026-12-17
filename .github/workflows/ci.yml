@@ -25,7 +25,7 @@ jobs:
           cache: maven
 
       - name: Run backend test suite
-        run: mvn -B -f backend/pom.xml test
+        run: mvn -B -f support-backend/pom.xml test
 
   frontend:
     name: Frontend (Node 22 / TypeScript / Vitest)
@@ -70,7 +70,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build backend Docker image
-        run: docker build ./backend
+        run: docker build ./support-backend
 
       - name: Build frontend Docker image
         run: docker build ./frontend
