@@ -2,6 +2,7 @@ import axios, { type AxiosError, type AxiosInstance, type InternalAxiosRequestCo
 import { sanitizeDownloadFileName } from '../utils/fileUtils';
 import type {
   AdminMember,
+  AssigneeOption,
   AuditLog,
   AuditVerificationResult,
   BusinessCalendar,
@@ -603,6 +604,13 @@ export class ApiService {
 
   async getAssignmentHistory(ticketId: number): Promise<any[]> {
     const res = await this.client.get<any[]>(`/assignments/${ticketId}/history`);
+    return res.data;
+  }
+
+  async getAssignableUsers(departmentId?: number): Promise<AssigneeOption[]> {
+    const res = await this.client.get<AssigneeOption[]>('/assignments/assignees', {
+      params: departmentId !== undefined ? { departmentId } : undefined,
+    });
     return res.data;
   }
 

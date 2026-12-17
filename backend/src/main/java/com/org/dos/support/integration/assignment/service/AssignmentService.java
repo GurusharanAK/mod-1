@@ -12,6 +12,7 @@ import com.org.dos.support.common.error.ErrorCode;
 import com.org.dos.support.integration.assignment.client.AssignmentClient;
 import com.org.dos.support.integration.assignment.client.AssignmentDispatchResult;
 import com.org.dos.support.integration.assignment.dto.AcceptTicketRequest;
+import com.org.dos.support.integration.assignment.dto.AssigneeOptionResponse;
 import com.org.dos.support.integration.assignment.dto.AssignmentCallbackRequest;
 import com.org.dos.support.integration.assignment.dto.AssignmentHistoryResponse;
 import com.org.dos.support.integration.assignment.dto.EscalateTicketRequest;
@@ -345,8 +346,7 @@ public class AssignmentService {
             User targetUser = null;
             boolean explicitTargetUser = request.targetUsername() != null && !request.targetUsername().isBlank();
             if (explicitTargetUser) {
-                targetUser = userRepository.findByUsername(request.targetUsername().trim())
-                        .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND, "Target user not found: " + request.targetUsername()));
+                targetUser = resolveTargetUser(request.targetUsername());
                 ticket.setAssignedUser(targetUser);
                 ticket.setAssignedUserName(targetUser.getFullName());
             } else if (departmentChanged) {
@@ -1051,5 +1051,67 @@ public class AssignmentService {
                         h.getAssignedAt()
                 ))
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<AssigneeOptionResponse> getAssignableUsers(Long departmentId) {
+        Department filterDept = (departmentId != null && departmentRepository != null)
+                ? departmentRepository.findById(departmentId).orElse(null)
+                : null;
+
+        return userRepository.findByActiveTrueOrderByFullNameAsc().stream()
+                .filter(u -> {
+                    Set<Role> roles = u.getRoles();
+                    return roles != null && (roles.contains(Role.ROLE_RESOLVER)
+                            || roles.contains(Role.ROLE_SUPPORT_AGENT)
+                            || roles.contains(Role.ROLE_ADMINISTRATOR));
+                })
+                .filter(u -> filterDept == null || matchesDepartment(u.getDepartment(), filterDept))
+                .map(u -> new AssigneeOptionResponse(
+                        u.getId(),
+                        u.getUsername(),
+                        u.getFullName(),
+                        u.getEmail(),
+                        u.getEmployeeId(),
+                        u.getDepartment()
+                ))
+                .toList();
+    }
+
+    private User resolveTargetUser(String rawIdentifier) {
+        String key = rawIdentifier != null ? rawIdentifier.trim() : "";
+        if (key.isEmpty()) {
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND, "Target user not found: " + rawIdentifier);
+        }
+
+        Optional<User> byUsernameIgnoreCase = userRepository.findByUsernameIgnoreCase(key);
+        if (byUsernameIgnoreCase != null && byUsernameIgnoreCase.isPresent()) {
+            return byUsernameIgnoreCase.get();
+        }
+        Optional<User> byExactUsername = userRepository.findByUsername(key);
+        if (byExactUsername != null && byExactUsername.isPresent()) {
+            return byExactUsername.get();
+        }
+        Optional<User> byEmail = userRepository.findByEmailIgnoreCase(key);
+        if (byEmail != null && byEmail.isPresent()) {
+            return byEmail.get();
+        }
+        Optional<User> byEmpId = userRepository.findByEmployeeIdIgnoreCase(key);
+        if (byEmpId != null && byEmpId.isPresent()) {
+            return byEmpId.get();
+        }
+        List<User> byFullName = userRepository.findByFullNameIgnoreCase(key);
+        if (byFullName != null && !byFullName.isEmpty()) {
+            if (byFullName.size() == 1) {
+                return byFullName.get(0);
+            }
+            List<User> activeMatches = byFullName.stream().filter(User::isActive).toList();
+            if (activeMatches.size() == 1) {
+                return activeMatches.get(0);
+            }
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED,
+                    "Multiple users match '" + key + "'; specify username, email, or employee ID");
+        }
+        throw new BusinessException(ErrorCode.USER_NOT_FOUND, "Target user not found: " + rawIdentifier);
     }
 }

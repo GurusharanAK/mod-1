@@ -7,6 +7,8 @@ import com.org.dos.support.auth.model.Role;
 import com.org.dos.support.auth.model.User;
 import com.org.dos.support.auth.repository.UserRepository;
 import com.org.dos.support.auth.security.JwtTokenProvider;
+import com.org.dos.support.common.error.BusinessException;
+import com.org.dos.support.common.error.ErrorCode;
 import com.org.dos.support.integration.assignment.dto.AssignmentCallbackRequest;
 import com.org.dos.support.integration.assignment.dto.ReassignTicketRequest;
 import com.org.dos.support.integration.assignment.service.AssignmentService;
@@ -289,5 +291,57 @@ class DepartmentAssignmentAndScopingIntegrationTest {
                 .andExpect(jsonPath("$.departmentCode", is("ENG_CORE")))
                 .andExpect(jsonPath("$.departmentName", is("Engineering / Platform Core")))
                 .andExpect(jsonPath("$.assignedUserId", is(engAliasResolver.getId().intValue())));
+    }
+
+    @Test
+    @DisplayName("Reassign resolves target user by username (case-insensitive), email, employeeId, and fullName, and GET /assignments/assignees lists assignable users")
+    void reassignResolvesMultipleUserIdentifiersAndAssigneesEndpointListsUsers() throws Exception {
+        Ticket ticket = createTicket("DOS-20261216-8040", TicketStatus.ASSIGNMENT_PENDING, hrOpsDept);
+
+        // 1. Case-insensitive username
+        assignmentService.reassignTicket(ticket.getId(),
+                new ReassignTicketRequest(hrOpsDept.getId(), hrResolver1.getUsername().toUpperCase(), null, "By username"),
+                agent);
+        assertEquals(hrResolver1.getId(), ticketRepository.findById(ticket.getId()).orElseThrow().getAssignedUser().getId());
+
+        // 2. Email
+        assignmentService.reassignTicket(ticket.getId(),
+                new ReassignTicketRequest(hrOpsDept.getId(), hrResolver2.getEmail().toUpperCase(), null, "By email"),
+                agent);
+        assertEquals(hrResolver2.getId(), ticketRepository.findById(ticket.getId()).orElseThrow().getAssignedUser().getId());
+
+        // 3. Employee ID
+        assignmentService.reassignTicket(ticket.getId(),
+                new ReassignTicketRequest(itSupportDept.getId(), itResolver.getEmployeeId().toLowerCase(), null, "By empId"),
+                agent);
+        assertEquals(itResolver.getId(), ticketRepository.findById(ticket.getId()).orElseThrow().getAssignedUser().getId());
+
+        // 4. Full name
+        assignmentService.reassignTicket(ticket.getId(),
+                new ReassignTicketRequest(hrOpsDept.getId(), hrResolver1.getFullName().toUpperCase(), null, "By fullName"),
+                agent);
+        assertEquals(hrResolver1.getId(), ticketRepository.findById(ticket.getId()).orElseThrow().getAssignedUser().getId());
+
+        // 5. Unknown identifier throws USER_NOT_FOUND
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                assignmentService.reassignTicket(ticket.getId(),
+                        new ReassignTicketRequest(hrOpsDept.getId(), "nonexistent-user-xyz", null, "Invalid user"),
+                        agent));
+        assertEquals(ErrorCode.USER_NOT_FOUND, ex.getErrorCode());
+
+        // 6. GET /api/v1/assignments/assignees lists assignable users and supports department filtering
+        String agentToken = "Bearer " + jwtTokenProvider.generateAccessToken(agent);
+        mockMvc.perform(get("/api/v1/assignments/assignees")
+                        .header("Authorization", agentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].username", hasItem(hrResolver1.getUsername())))
+                .andExpect(jsonPath("$[*].username", hasItem(itResolver.getUsername())));
+
+        mockMvc.perform(get("/api/v1/assignments/assignees")
+                        .param("departmentId", String.valueOf(itSupportDept.getId()))
+                        .header("Authorization", agentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].username", hasItem(itResolver.getUsername())))
+                .andExpect(jsonPath("$[*].username", not(hasItem(hrResolver1.getUsername()))));
     }
 }

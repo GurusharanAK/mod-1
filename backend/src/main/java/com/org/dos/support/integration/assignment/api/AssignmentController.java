@@ -7,6 +7,7 @@ import com.org.dos.support.auth.security.UserPrincipal;
 import com.org.dos.support.common.error.BusinessException;
 import com.org.dos.support.common.error.ErrorCode;
 import com.org.dos.support.integration.assignment.dto.AcceptTicketRequest;
+import com.org.dos.support.integration.assignment.dto.AssigneeOptionResponse;
 import com.org.dos.support.integration.assignment.dto.AssignmentHistoryResponse;
 import com.org.dos.support.integration.assignment.dto.EscalateTicketRequest;
 import com.org.dos.support.integration.assignment.dto.ReassignTicketRequest;
@@ -88,6 +89,14 @@ public class AssignmentController {
                 "status", "ESCALATED",
                 "ticketId", ticketId
         ));
+    }
+
+    @GetMapping("/api/v1/assignments/assignees")
+    @PreAuthorize("hasAnyRole('SUPPORT_AGENT', 'RESOLVER', 'ADMINISTRATOR')")
+    @Operation(summary = "List assignable users", description = "Returns active assignable users, optionally filtered by department ID")
+    public ResponseEntity<List<AssigneeOptionResponse>> getAssignableUsers(
+            @RequestParam(required = false) Long departmentId) {
+        return ResponseEntity.ok(assignmentService.getAssignableUsers(departmentId));
     }
 
     @GetMapping("/api/v1/assignments/{ticketId}/history")

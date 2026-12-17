@@ -187,6 +187,15 @@ export interface Department {
   jiraProjectKey?: string | null;
 }
 
+export interface AssigneeOption {
+  id: number;
+  username: string;
+  fullName: string;
+  email: string;
+  employeeId: string;
+  department: string;
+}
+
 export interface SlaPolicy {
   id: number;
   policyName: string;

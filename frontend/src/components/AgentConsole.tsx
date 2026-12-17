@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import type { TicketSummary, TicketDetail, TriageDetails, Department, TicketPriority } from '../types';
+import type { TicketSummary, TicketDetail, TriageDetails, Department, TicketPriority, AssigneeOption } from '../types';
 import { api } from '../services/api';
 import { TicketHistoryView } from './TicketHistoryView';
 import { TicketAttachmentsView } from './TicketAttachmentsView';
@@ -47,12 +47,33 @@ export const AgentConsole: React.FC = () => {
   const [reassignTeam, setReassignTeam] = useState('');
   const [reassignUsername, setReassignUsername] = useState('');
   const [reassignReason, setReassignReason] = useState('');
+  const [assignableUsers, setAssignableUsers] = useState<AssigneeOption[]>([]);
 
   const [queueMode, setQueueMode] = useState<'MANUAL' | 'ALL'>('ALL');
 
   useEffect(() => {
     selectedTicketIdRef.current = selectedTicket?.id ?? null;
   }, [selectedTicket]);
+
+  useEffect(() => {
+    if (!isReassignModalOpen || typeof api.getAssignableUsers !== 'function') {
+      return;
+    }
+    let active = true;
+    const deptFilter = reassignDeptId ? Number(reassignDeptId) : undefined;
+    api.getAssignableUsers(deptFilter)
+      .then((users) => {
+        if (active && Array.isArray(users)) {
+          setAssignableUsers(users);
+        }
+      })
+      .catch(() => {
+        // Ignore suggestion fetch failure so manual username/email/ID entry still works
+      });
+    return () => {
+      active = false;
+    };
+  }, [isReassignModalOpen, reassignDeptId]);
 
   const selectTicket = useCallback(async (ticket: TicketSummary) => {
     selectedTicketIdRef.current = ticket.id;
@@ -788,14 +809,24 @@ export const AgentConsole: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label htmlFor="agentconsole-field-7" className="form-label">Assign to Username</label>
+                  <label htmlFor="agentconsole-field-7" className="form-label">Assign to Username / Email / ID</label>
                   <input id="agentconsole-field-7"
                     type="text"
                     className="input"
-                    placeholder="e.g. resolver"
+                    list="reassign-assignee-options"
+                    placeholder="e.g. resolver, hello@gmail.com, EMP-..."
                     value={reassignUsername}
                     onChange={(e) => setReassignUsername(e.target.value)}
                   />
+                  <datalist id="reassign-assignee-options">
+                    {assignableUsers.map((u) => (
+                      <option
+                        key={u.id}
+                        value={u.username}
+                        label={`${u.fullName} (${u.username} • ${u.email} • ${u.employeeId})`}
+                      />
+                    ))}
+                  </datalist>
                 </div>
               </div>
 
