@@ -1,20 +1,26 @@
 package com.org.dos.support.integration.jira.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.org.dos.support.admin.service.DynamicConfigService;
 import com.org.dos.support.audit.service.AuditService;
 import com.org.dos.support.auth.model.Role;
 import com.org.dos.support.auth.model.User;
+import com.org.dos.support.auth.repository.UserRepository;
 import com.org.dos.support.common.error.BusinessException;
 import com.org.dos.support.common.error.ErrorCode;
 import com.org.dos.support.integration.jira.client.JiraClient;
 import com.org.dos.support.integration.jira.dto.CreateJiraIssueRequest;
 import com.org.dos.support.integration.jira.dto.JiraIssueResponse;
 import com.org.dos.support.integration.jira.dto.ResolvedJiraCredentials;
+import com.org.dos.support.integration.jira.model.UserJiraConnection;
+import com.org.dos.support.integration.jira.repository.UserJiraConnectionRepository;
 import com.org.dos.support.integration.model.IntegrationLink;
 import com.org.dos.support.integration.repository.IntegrationLinkRepository;
 import com.org.dos.support.integration.retry.service.IntegrationRetryService;
 import com.org.dos.support.ticket.model.Ticket;
 import com.org.dos.support.ticket.repository.TicketRepository;
+import com.org.dos.support.triage.model.Department;
+import com.org.dos.support.triage.repository.DepartmentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,8 +31,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -50,6 +60,31 @@ public class JiraService {
 
     @Autowired(required = false)
     private UserJiraConnectionService userJiraConnectionService;
+
+    @Autowired(required = false)
+    private DepartmentRepository departmentRepository;
+
+    @Autowired(required = false)
+    private UserRepository userRepository;
+
+    @Autowired(required = false)
+    private UserJiraConnectionRepository userJiraConnectionRepository;
+
+    @Autowired(required = false)
+    private DynamicConfigService dynamicConfigService;
+
+    public void configureAutoNotifyDependencies(
+            PlatformTransactionManager transactionManager,
+            DepartmentRepository departmentRepository,
+            UserRepository userRepository,
+            UserJiraConnectionRepository userJiraConnectionRepository,
+            DynamicConfigService dynamicConfigService) {
+        this.transactionManager = transactionManager;
+        this.departmentRepository = departmentRepository;
+        this.userRepository = userRepository;
+        this.userJiraConnectionRepository = userJiraConnectionRepository;
+        this.dynamicConfigService = dynamicConfigService;
+    }
 
     public JiraService(
             TicketRepository ticketRepository,
@@ -254,12 +289,295 @@ public class JiraService {
         jiraClient.postDeadlineNotification(linkOpt.get().getExternalKey(), assigneeAccountId, message);
     }
 
+    /**
+     * Automatically creates a Jira issue (if not yet linked) using the shared service account
+     * and notifies all linked ROLE_RESOLVER members in the ticket's assigned department.
+     * Executes external HTTP strictly outside DB transactions and never throws on failure.
+     */
+    public void notifyDepartmentOnTicketRouted(Long ticketId) {
+        if (ticketId == null) {
+            return;
+        }
+        if (dynamicConfigService != null
+                && !dynamicConfigService.getBoolean("jira.auto-notify-on-department-route", true)) {
+            log.debug("Automatic Jira department notification is disabled via config for ticketId [{}]", ticketId);
+            return;
+        }
+
+        DepartmentNotifyPrep prep = runInNewTx(() -> {
+            Optional<Ticket> ticketOpt = ticketRepository.findById(ticketId);
+            if (ticketOpt.isEmpty()) {
+                return null;
+            }
+            Ticket ticket = ticketOpt.get();
+            if (ticket.getDepartmentId() == null || departmentRepository == null) {
+                return null;
+            }
+            Optional<Department> deptOpt = departmentRepository.findById(ticket.getDepartmentId());
+            if (deptOpt.isEmpty()) {
+                return null;
+            }
+            Department dept = deptOpt.get();
+
+            Optional<IntegrationLink> existingLink = linkRepository.findByTicketIdAndSystemType(ticketId, "JIRA");
+            String existingKey = existingLink.map(IntegrationLink::getExternalKey).orElse(null);
+
+            List<String> resolverAccountIds = resolveDepartmentJiraAccountIds(dept);
+
+            String assignedResolverAccountId = null;
+            if (ticket.getAssignedUser() != null && userJiraConnectionRepository != null) {
+                assignedResolverAccountId = userJiraConnectionRepository.findByUserId(ticket.getAssignedUser().getId())
+                        .map(UserJiraConnection::getJiraAccountId)
+                        .filter(id -> id != null && !id.isBlank())
+                        .orElse(null);
+            }
+
+            String projectKey = (dept.getJiraProjectKey() != null && !dept.getJiraProjectKey().isBlank())
+                    ? dept.getJiraProjectKey().trim()
+                    : (dynamicConfigService != null
+                            ? dynamicConfigService.getString("jira.default-project-key", "SUP")
+                            : "SUP");
+
+            materializeTicketForClient(ticket);
+            ticket.getResolutionDeadline();
+
+            return new DepartmentNotifyPrep(
+                    ticket,
+                    dept.getCode(),
+                    dept.getName(),
+                    projectKey,
+                    existingKey,
+                    resolverAccountIds,
+                    assignedResolverAccountId
+            );
+        });
+
+        if (prep == null) {
+            return;
+        }
+
+        String issueKey = prep.existingExternalKey();
+        boolean isReroute = issueKey != null && !issueKey.isBlank();
+
+        if (!isReroute) {
+            CreateJiraIssueRequest createReq = new CreateJiraIssueRequest(
+                    prep.projectKey(), "Bug", prep.ticket().getTitle());
+            try {
+                JiraIssueResponse created = jiraClient.createIssue(
+                        prep.ticket(),
+                        createReq,
+                        "JIRA-" + prep.ticket().getTicketNumber(),
+                        null,
+                        prep.assignedResolverAccountId()
+                );
+                if (created == null || created.externalKey() == null || created.externalKey().isBlank()) {
+                    throw new IllegalStateException("Jira createIssue returned empty externalKey");
+                }
+                issueKey = created.externalKey();
+                final String persistedKey = issueKey;
+                runInNewTx(() -> {
+                    Optional<IntegrationLink> raceCheck = linkRepository.findByTicketIdAndSystemType(ticketId, "JIRA");
+                    if (raceCheck.isEmpty()) {
+                        Ticket managedTicket = ticketRepository.findById(ticketId).orElse(prep.ticket());
+                        IntegrationLink link = new IntegrationLink(
+                                managedTicket,
+                                "JIRA",
+                                created.externalId(),
+                                persistedKey,
+                                created.externalUrl()
+                        );
+                        linkRepository.save(link);
+                        if (auditService != null) {
+                            auditService.logEvent(
+                                    "TICKET",
+                                    managedTicket.getTicketNumber(),
+                                    "JIRA_ISSUE_AUTO_CREATED",
+                                    "SYSTEM",
+                                    "INTEGRATION",
+                                    null,
+                                    Map.of(
+                                            "externalKey", persistedKey,
+                                            "externalId", created.externalId() != null ? created.externalId() : "",
+                                            "projectKey", prep.projectKey(),
+                                            "department", prep.departmentCode()
+                                    )
+                            );
+                        }
+                    }
+                    return null;
+                });
+            } catch (Exception ex) {
+                log.warn("Auto Jira issue creation failed for ticket [{}] (recorded for retry): {}",
+                        prep.ticket().getTicketNumber(), ex.getMessage());
+                final String errMsg = ex.getMessage();
+                runInNewTx(() -> {
+                    if (retryService != null) {
+                        Ticket managedTicket = ticketRepository.findById(ticketId).orElse(prep.ticket());
+                        retryService.recordFailure(
+                                managedTicket,
+                                "JIRA",
+                                "AUTO_CREATE_AND_NOTIFY",
+                                serializePayload(Map.of(
+                                        "projectKey", prep.projectKey(),
+                                        "issueType", "Bug",
+                                        "summary", prep.ticket().getTitle() != null ? prep.ticket().getTitle() : "",
+                                        "department", prep.departmentCode()
+                                )),
+                                errMsg
+                        );
+                    }
+                    return null;
+                });
+                return;
+            }
+        }
+
+        String deadlineText = prep.ticket().getResolutionDeadline() != null
+                ? prep.ticket().getResolutionDeadline().toString()
+                : "TBD";
+        String priorityText = prep.ticket().getPriority() != null
+                ? prep.ticket().getPriority().name()
+                : "UNSET";
+        String actionText = isReroute ? "re-routed to department" : "routed to department";
+        String message = String.format(
+                "DOS ticket %s (%s) [Priority: %s] %s %s (%s). SLA Resolution Deadline: %s.",
+                prep.ticket().getTicketNumber(),
+                prep.ticket().getTitle(),
+                priorityText,
+                actionText,
+                prep.departmentName(),
+                prep.departmentCode(),
+                deadlineText
+        );
+
+        try {
+            jiraClient.postDepartmentTicketNotification(issueKey, prep.resolverAccountIds(), message);
+        } catch (Exception ex) {
+            log.warn("Auto Jira department notification failed for ticket [{}] on issue [{}]: {}",
+                    prep.ticket().getTicketNumber(), issueKey, ex.getMessage());
+            final String errMsg = ex.getMessage();
+            final String finalIssueKey = issueKey;
+            runInNewTx(() -> {
+                if (retryService != null) {
+                    Ticket managedTicket = ticketRepository.findById(ticketId).orElse(prep.ticket());
+                    retryService.recordFailure(
+                            managedTicket,
+                            "JIRA",
+                            "DEPARTMENT_NOTIFY",
+                            serializePayload(Map.of(
+                                    "externalKey", finalIssueKey,
+                                    "department", prep.departmentCode(),
+                                    "message", message
+                            )),
+                            errMsg
+                    );
+                }
+                return null;
+            });
+        }
+    }
+
+    /**
+     * Posts a service-account Jira comment mentioning the resolver who accepted ownership
+     * if a Jira issue is already linked and the resolver has connected their Jira account.
+     */
+    public void notifyOwnershipAccepted(Long ticketId, Long acceptingUserId) {
+        if (ticketId == null || acceptingUserId == null || userJiraConnectionRepository == null) {
+            return;
+        }
+        OwnershipNotifyPrep prep = runInNewTx(() -> {
+            Optional<IntegrationLink> linkOpt = linkRepository.findByTicketIdAndSystemType(ticketId, "JIRA");
+            if (linkOpt.isEmpty()) {
+                return null;
+            }
+            Optional<UserJiraConnection> connOpt = userJiraConnectionRepository.findByUserId(acceptingUserId);
+            if (connOpt.isEmpty() || connOpt.get().getJiraAccountId() == null || connOpt.get().getJiraAccountId().isBlank()) {
+                return null;
+            }
+            Optional<Ticket> ticketOpt = ticketRepository.findById(ticketId);
+            if (ticketOpt.isEmpty()) {
+                return null;
+            }
+            Ticket ticket = ticketOpt.get();
+            String actorName = userRepository != null
+                    ? userRepository.findById(acceptingUserId).map(User::getFullName).orElse(connOpt.get().getJiraEmail())
+                    : connOpt.get().getJiraEmail();
+            return new OwnershipNotifyPrep(
+                    ticket.getTicketNumber(),
+                    ticket.getTitle(),
+                    linkOpt.get().getExternalKey(),
+                    connOpt.get().getJiraAccountId(),
+                    actorName
+            );
+        });
+
+        if (prep == null) {
+            return;
+        }
+
+        String body = String.format("DOS ticket %s (%s) ownership accepted by %s.",
+                prep.ticketNumber(), prep.title(), prep.actorName());
+        try {
+            jiraClient.postDepartmentTicketNotification(prep.externalKey(), List.of(prep.accountId()), body);
+        } catch (Exception ex) {
+            log.warn("Ownership Jira notification failed for ticket [{}] on [{}]: {}",
+                    prep.ticketNumber(), prep.externalKey(), ex.getMessage());
+            final String errMsg = ex.getMessage();
+            runInNewTx(() -> {
+                if (retryService != null) {
+                    ticketRepository.findById(ticketId).ifPresent(t -> retryService.recordFailure(
+                            t,
+                            "JIRA",
+                            "OWNERSHIP_NOTIFY",
+                            serializePayload(Map.of("externalKey", prep.externalKey(), "message", body)),
+                            errMsg
+                    ));
+                }
+                return null;
+            });
+        }
+    }
+
+    private List<String> resolveDepartmentJiraAccountIds(Department dept) {
+        if (dept == null || userRepository == null || userJiraConnectionRepository == null) {
+            return List.of();
+        }
+        List<User> resolvers = userRepository.findActiveByDepartmentAndRole(
+                dept.getCode(), dept.getName(), Role.ROLE_RESOLVER);
+        if (resolvers == null || resolvers.isEmpty()) {
+            return List.of();
+        }
+        List<Long> userIds = resolvers.stream()
+                .map(User::getId)
+                .filter(id -> id != null)
+                .toList();
+        if (userIds.isEmpty()) {
+            return List.of();
+        }
+        Set<String> accountIds = new LinkedHashSet<>();
+        for (UserJiraConnection conn : userJiraConnectionRepository.findByUserIdIn(userIds)) {
+            if (conn.getJiraAccountId() != null && !conn.getJiraAccountId().isBlank()) {
+                accountIds.add(conn.getJiraAccountId().trim());
+            }
+        }
+        return new ArrayList<>(accountIds);
+    }
+
     private <T> T runInRequiredTx(Supplier<T> action) {
         if (transactionManager == null) {
             return action.get();
         }
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        return template.execute(status -> action.get());
+    }
+
+    private <T> T runInNewTx(Supplier<T> action) {
+        if (transactionManager == null) {
+            return action.get();
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         return template.execute(status -> action.get());
     }
 
@@ -282,6 +600,22 @@ public class JiraService {
             String assigneeAccountId) {}
 
     private record JiraSyncPrep(Ticket ticket, IntegrationLink link) {}
+
+    private record DepartmentNotifyPrep(
+            Ticket ticket,
+            String departmentCode,
+            String departmentName,
+            String projectKey,
+            String existingExternalKey,
+            List<String> resolverAccountIds,
+            String assignedResolverAccountId) {}
+
+    private record OwnershipNotifyPrep(
+            String ticketNumber,
+            String title,
+            String externalKey,
+            String accountId,
+            String actorName) {}
 
     private String serializePayload(Map<String, Object> map) {
         try {

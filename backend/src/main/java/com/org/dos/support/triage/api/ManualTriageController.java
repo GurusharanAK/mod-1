@@ -94,7 +94,7 @@ public class ManualTriageController {
     @Operation(summary = "List active departments (FR-07)", description = "Returns allowed resolver departments for selection in manual override")
     public ResponseEntity<List<DepartmentResponse>> getActiveDepartments() {
         List<DepartmentResponse> departments = departmentRepository.findByIsActiveTrue().stream()
-                .map(d -> new DepartmentResponse(d.getId(), d.getCode(), d.getName(), d.getDescription(), d.isActive()))
+                .map(d -> new DepartmentResponse(d.getId(), d.getCode(), d.getName(), d.getDescription(), d.isActive(), d.getJiraProjectKey()))
                 .toList();
         return ResponseEntity.ok(departments);
     }

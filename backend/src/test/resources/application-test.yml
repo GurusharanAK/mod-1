@@ -47,6 +47,9 @@ dos:
       timeout-seconds: 5
     worker:
       db-sweep-ms: 3600000
+  assignment:
+    worker:
+      db-sweep-ms: 3600000
   storage:
     type: local
     local-dir: target/test-storage

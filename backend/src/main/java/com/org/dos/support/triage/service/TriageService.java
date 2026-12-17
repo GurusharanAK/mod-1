@@ -10,6 +10,7 @@ import com.org.dos.support.auth.model.User;
 import com.org.dos.support.common.error.BusinessException;
 import com.org.dos.support.common.error.ErrorCode;
 import com.org.dos.support.notification.service.NotificationService;
+import com.org.dos.support.integration.jira.service.JiraService;
 import com.org.dos.support.queue.service.JobQueueService;
 import com.org.dos.support.sla.service.SlaCalculationService;
 import com.org.dos.support.sla.service.SlaPolicyDocumentService;
@@ -41,6 +42,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -95,8 +98,15 @@ public class TriageService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SlaPolicyDocumentService slaPolicyDocumentService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private JiraService jiraService;
+
     public void setSlaPolicyDocumentService(SlaPolicyDocumentService slaPolicyDocumentService) {
         this.slaPolicyDocumentService = slaPolicyDocumentService;
+    }
+
+    public void setJiraService(JiraService jiraService) {
+        this.jiraService = jiraService;
     }
 
     @Value("${dos.triage.ai.confidence-threshold:0.75}")
@@ -396,6 +406,9 @@ public class TriageService {
         }
 
         ticketRepository.save(ticket);
+        if (isHighConfidence) {
+            scheduleJiraDepartmentNotification(ticket.getId());
+        }
         Map<String, Object> auditDetails = new LinkedHashMap<>();
         auditDetails.put("status", ticket.getStatus().name());
         auditDetails.put("confidence", result.confidenceScore());
@@ -645,6 +658,7 @@ public class TriageService {
         }
 
         ticket = ticketRepository.save(ticket);
+        scheduleJiraDepartmentNotification(ticket.getId());
         recordAudit(ticket, "MANUAL_TRIAGE_OVERRIDE", agent.getUsername(), "USER",
                 Map.of("department", newDept.getCode(), "priority", request.priority().name(),
                         "reason", request.overrideReason() != null ? request.overrideReason() : ""));
@@ -693,6 +707,7 @@ public class TriageService {
         }
 
         ticket = ticketRepository.save(ticket);
+        scheduleJiraDepartmentNotification(ticket.getId());
         recordAudit(ticket, "MANUAL_TRIAGE_CONFIRMED", agent.getUsername(), "USER",
                 Map.of("department", triage.getRecommendedDepartment().getCode(),
                         "priority", triage.getRecommendedPriority().name()));
@@ -750,6 +765,30 @@ public class TriageService {
     private void notifyEvent(String eventType, Ticket ticket, String subject, String message) {
         if (notificationService != null) {
             notificationService.notifyTicketEvent(eventType, ticket, subject, message);
+        }
+    }
+
+    private void scheduleJiraDepartmentNotification(Long ticketId) {
+        if (jiraService == null || ticketId == null) {
+            return;
+        }
+        Runnable action = () -> {
+            try {
+                jiraService.notifyDepartmentOnTicketRouted(ticketId);
+            } catch (Exception ex) {
+                log.warn("Non-blocking Jira department notification failed for ticketId [{}]: {}",
+                        ticketId, ex.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
         }
     }
 

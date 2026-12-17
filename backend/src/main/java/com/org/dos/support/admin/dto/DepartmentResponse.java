@@ -5,5 +5,10 @@ public record DepartmentResponse(
         String code,
         String name,
         String description,
-        boolean isActive
-) {}
+        boolean isActive,
+        String jiraProjectKey
+) {
+    public DepartmentResponse(Long id, String code, String name, String description, boolean isActive) {
+        this(id, code, name, description, isActive, null);
+    }
+}

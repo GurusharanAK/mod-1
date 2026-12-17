@@ -120,7 +120,7 @@ public class AdminConfigService {
     @Transactional(readOnly = true)
     public List<DepartmentResponse> getAllDepartments() {
         return departmentRepository.findAll().stream()
-                .map(d -> new DepartmentResponse(d.getId(), d.getCode(), d.getName(), d.getDescription(), d.isActive()))
+                .map(d -> new DepartmentResponse(d.getId(), d.getCode(), d.getName(), d.getDescription(), d.isActive(), d.getJiraProjectKey()))
                 .toList();
     }
 
@@ -146,7 +146,7 @@ public class AdminConfigService {
         );
 
         log.info("Department [{}] created by [{}]", dept.getCode(), actor.getUsername());
-        return new DepartmentResponse(dept.getId(), dept.getCode(), dept.getName(), dept.getDescription(), dept.isActive());
+        return new DepartmentResponse(dept.getId(), dept.getCode(), dept.getName(), dept.getDescription(), dept.isActive(), dept.getJiraProjectKey());
     }
 
     @Transactional
@@ -173,7 +173,7 @@ public class AdminConfigService {
                 "ROLE_ADMINISTRATOR",
                 String.format("{\"id\":%d,\"name\":\"%s\",\"active\":%b}", dept.getId(), dept.getName(), dept.isActive())
         );
-        return new DepartmentResponse(dept.getId(), dept.getCode(), dept.getName(), dept.getDescription(), dept.isActive());
+        return new DepartmentResponse(dept.getId(), dept.getCode(), dept.getName(), dept.getDescription(), dept.isActive(), dept.getJiraProjectKey());
     }
 
     // --- Dynamic Routing Rules (FR-07, FR-38, P1 §3.5) ---

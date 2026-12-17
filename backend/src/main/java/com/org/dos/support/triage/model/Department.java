@@ -28,6 +28,9 @@ public class Department {
     @Column(name = "is_active", nullable = false)
     private boolean isActive = true;
 
+    @Column(name = "jira_project_key", length = 32)
+    private String jiraProjectKey;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -55,6 +58,9 @@ public class Department {
 
     public boolean isActive() { return isActive; }
     public void setActive(boolean active) { isActive = active; }
+
+    public String getJiraProjectKey() { return jiraProjectKey; }
+    public void setJiraProjectKey(String jiraProjectKey) { this.jiraProjectKey = jiraProjectKey; }
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }

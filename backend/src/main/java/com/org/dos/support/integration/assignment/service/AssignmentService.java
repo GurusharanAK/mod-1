@@ -17,6 +17,7 @@ import com.org.dos.support.integration.assignment.dto.AssignmentHistoryResponse;
 import com.org.dos.support.integration.assignment.dto.EscalateTicketRequest;
 import com.org.dos.support.integration.assignment.dto.ReassignTicketRequest;
 import com.org.dos.support.integration.jira.repository.UserJiraConnectionRepository;
+import com.org.dos.support.integration.jira.service.JiraService;
 import com.org.dos.support.integration.model.ProcessedWebhookEvent;
 import com.org.dos.support.integration.model.TicketAssignmentHistory;
 import com.org.dos.support.integration.repository.ProcessedWebhookEventRepository;
@@ -44,6 +45,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
@@ -88,6 +91,9 @@ public class AssignmentService {
 
     @Autowired(required = false)
     private DepartmentRepository departmentRepository;
+
+    @Autowired(required = false)
+    private JiraService jiraService;
 
     @Lazy
     @Autowired(required = false)
@@ -485,15 +491,6 @@ public class AssignmentService {
                     "Link your Jira account in your profile before accepting tickets.");
         }
 
-        if (currentUser != null
-                && dynamicConfigService != null
-                && dynamicConfigService.getBoolean("jira.require-link-for-accept", false)
-                && userJiraConnectionRepository != null
-                && !userJiraConnectionRepository.existsByUserId(currentUser.getId())) {
-            throw new BusinessException(ErrorCode.JIRA_ACCOUNT_NOT_LINKED,
-                    "Link your Jira account in your profile before accepting tickets.");
-        }
-
         // 1. Optimistic Concurrency Check (NFR-14)
         Integer headerVersion = parseIfMatchVersion(ifMatchHeader);
         Integer bodyVersion = request != null ? request.expectedVersion() : null;
@@ -644,6 +641,28 @@ public class AssignmentService {
 
         if (entityManager != null) {
             entityManager.flush();
+        }
+        if (jiraService != null && ticket.getId() != null && actor.getId() != null) {
+            final Long finalTicketId = ticket.getId();
+            final Long finalActorId = actor.getId();
+            Runnable notifyAction = () -> {
+                try {
+                    jiraService.notifyOwnershipAccepted(finalTicketId, finalActorId);
+                } catch (Exception ex) {
+                    log.warn("Non-blocking Jira ownership notification failed for ticketId [{}]: {}",
+                            finalTicketId, ex.getMessage());
+                }
+            };
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        notifyAction.run();
+                    }
+                });
+            } else {
+                notifyAction.run();
+            }
         }
         return toTicketResponse(ticket);
     }

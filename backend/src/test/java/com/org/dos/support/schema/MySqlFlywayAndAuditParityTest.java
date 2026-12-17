@@ -18,7 +18,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Verifies Flyway migrations V1-V9 and Hibernate ddl-auto=validate schema parity against real MySQL.
+ * Verifies Flyway migrations V1-V10 and Hibernate ddl-auto=validate schema parity against real MySQL.
  * Uses external DOS_MYSQL_TEST_URL when supplied or Testcontainers MySQL 8.4 when Docker is available.
  * Traceability: P2 §4 Verification Gate
  */
@@ -33,11 +33,12 @@ class MySqlFlywayAndAuditParityTest {
             "db/migration/V6__sla_breaches_notifications_and_config_extensions.sql",
             "db/migration/V7__sla_policy_documents_and_ai_provider.sql",
             "db/migration/V8__hardening_audit_lock_and_schema_parity.sql",
-            "db/migration/V9__user_jira_connections.sql"
+            "db/migration/V9__user_jira_connections.sql",
+            "db/migration/V10__department_jira_project_and_auto_notify.sql"
     );
 
     @Test
-    @DisplayName("Flyway V1-V9 migration scripts exist cleanly on classpath")
+    @DisplayName("Flyway V1-V10 migration scripts exist cleanly on classpath")
     void shouldResolveAllFlywayMigrationScriptsOnClasspath() {
         for (String location : MIGRATIONS) {
             ClassPathResource resource = new ClassPathResource(location);
@@ -46,7 +47,7 @@ class MySqlFlywayAndAuditParityTest {
     }
 
     @Test
-    @DisplayName("MySQL + Flyway V1-V9 + Hibernate ddl-auto=validate schema parity")
+    @DisplayName("MySQL + Flyway V1-V10 + Hibernate ddl-auto=validate schema parity")
     void shouldValidateJpaEntitiesAgainstRealMySqlSchemaAfterFlyway() throws Exception {
         String externalUrl = System.getenv("DOS_MYSQL_TEST_URL");
         String externalUser = System.getenv("DOS_MYSQL_TEST_USER");
@@ -86,7 +87,7 @@ class MySqlFlywayAndAuditParityTest {
                 .load();
 
         var result = flyway.migrate();
-        assertTrue(result.migrationsExecuted >= 1, "Expected Flyway V1-V9 migrations to execute cleanly");
+        assertTrue(result.migrationsExecuted >= 1, "Expected Flyway V1-V10 migrations to execute cleanly");
 
         Map<String, Object> settings = new HashMap<>();
         settings.put("hibernate.connection.driver_class", "com.mysql.cj.jdbc.Driver");

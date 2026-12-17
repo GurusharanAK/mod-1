@@ -141,6 +141,10 @@ public class DataSeeder implements CommandLineRunner {
         seedAiProviderConfiguration();
         seedConfigIfMissing("ai.triage.sla-doc-max-chars", "12000", "INTEGER",
                 "Maximum characters from active SLA policy document injected into AI triage prompt");
+        seedConfigIfMissing("jira.auto-notify-on-department-route", "true", "BOOLEAN",
+                "Automatically create a Jira issue and notify linked department resolvers when a ticket is routed to a department");
+        seedConfigIfMissing("jira.default-project-key", "SUP", "STRING",
+                "Fallback Jira project key when a department has no specific jira_project_key configured");
     }
 
     private void seedAiProviderConfiguration() {

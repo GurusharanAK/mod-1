@@ -19,8 +19,12 @@ import org.springframework.web.client.RestClient;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * REST client communicating with Jira REST API v2/v3.
@@ -209,6 +213,30 @@ public class HttpJiraClient implements JiraClient {
                 ? "[~accountid:" + assigneeAccountId + "] "
                 : "";
         postComment(issueKey, mention + (message != null ? message : ""), null);
+    }
+
+    @Override
+    public void postDepartmentTicketNotification(String issueKey, List<String> resolverAccountIds, String message) {
+        if (mockEnabled || issueKey == null || issueKey.isBlank()) {
+            log.debug("Mock/skipped Jira department ticket notification for [{}]", issueKey);
+            return;
+        }
+        Set<String> uniqueIds = new LinkedHashSet<>();
+        if (resolverAccountIds != null) {
+            for (String accountId : resolverAccountIds) {
+                if (accountId != null && !accountId.isBlank()) {
+                    uniqueIds.add(accountId.trim());
+                }
+            }
+        }
+        String mentions = uniqueIds.stream()
+                .map(id -> "[~accountid:" + id + "]")
+                .collect(Collectors.joining(" "));
+        String safeMessage = message != null ? message : "";
+        String body = mentions.isBlank()
+                ? safeMessage
+                : (safeMessage.isBlank() ? mentions : mentions + " " + safeMessage);
+        postComment(issueKey, body, null);
     }
 
     @Override
