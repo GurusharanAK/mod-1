@@ -1,11 +1,11 @@
 # Database Schema, Security Controls & Operations Runbook — Module 01
 
-> **Database Engine**: MySQL 8.0 (`utf8mb4_unicode_ci`, `InnoDB`, UTC timestamps)  
-> **Schema Validation**: Flyway `V1`–`V7` (`spring.jpa.hibernate.ddl-auto: validate`)
+> **Database Engine**: MySQL 8.0 / 8.4 (`utf8mb4_unicode_ci`, `InnoDB`, UTC timestamps)  
+> **Schema Validation**: Flyway `V1`–`V10` (`spring.jpa.hibernate.ddl-auto=validate`)
 
 ---
 
-## 1. Flyway Migration History (`backend/src/main/resources/db/migration`)
+## 1. Flyway Migration History (`support-backend/src/main/resources/db/migration`)
 
 | Migration | Script | Summary of Schema & Seed Changes |
 |---|---|---|
@@ -16,6 +16,9 @@
 | **V5** | `V5__schema_parity_lifecycle_and_audit_fixes.sql` | Adds `users.token_revoked_before`, `tickets.requester_phone`, `tickets.duplicate_of_ticket_number`; aligns enum/JSON columns to `VARCHAR`/`TEXT` for Hibernate 6.5 `validate` parity; adds `audit_log.event_uuid` (`uk_audit_event_uuid`) and `TIMESTAMP(6)` precision; creates `ticket_number_sequences`. |
 | **V6** | `V6__sla_breaches_notifications_and_config_extensions.sql` | Adds `ticket_ai_triage.recommended_affected_service`, `tickets.pending_requester_since`, and scoped `sla_policies` columns (`department_id`, `submission_type`, `priority_order`); creates `sla_breach_events`, `notification_rules`, and `notification_deliveries`. |
 | **V7** | `V7__sla_policy_documents_and_ai_provider.sql` | Creates `sla_policy_documents` (28th table, with `idx_sla_doc_active`) and idempotently seeds `ai.triage.provider` (`CLAUDE`) and `ai.triage.sla-doc-max-chars` (`12000`) in `system_configurations` (also mirrored in `DataSeeder.java` for H2 `local` mode). |
+| **V8** | `V8__hardening_audit_lock_and_schema_parity.sql` | Adds `audit_chain_lock.last_hash VARCHAR(64)` (backfilled from latest `audit_log.current_hash`) to prevent MySQL 8 `REPEATABLE_READ` MVCC snapshot forks; widens `business_calendars.work_days` to `VARCHAR(100)`; widens `sla_policy_documents.extracted_text` to `MEDIUMTEXT` with `UNIQUE uk_sla_policy_doc_version (version_number)`; normalizes `sla_breach_events.threshold_pct INT NOT NULL DEFAULT 100`. |
+| **V9** | `V9__user_jira_connections.sql` | Creates `user_jira_connections` (29th table: `user_id` unique FK to `users(id) ON DELETE CASCADE`, `jira_site_url`, `jira_email`, `jira_account_id`, AES-256-GCM encrypted `api_token_enc`, `connected_at`, `updated_at`) and idempotently seeds `jira.require-link-for-accept` (`false`, `BOOLEAN`). |
+| **V10** | `V10__department_jira_project_and_auto_notify.sql` | Adds nullable `departments.jira_project_key VARCHAR(32)` and idempotently seeds `jira.auto-notify-on-department-route` (`true`, `BOOLEAN`) and `jira.default-project-key` (`SUP`, `STRING`) in `system_configurations`. |
 
 ---
 
@@ -27,6 +30,7 @@
 erDiagram
     USERS ||--o{ USER_ROLES : "has roles"
     USERS ||--o{ REFRESH_TOKENS : "sessions"
+    USERS ||--o| USER_JIRA_CONNECTIONS : "links Jira"
     USERS ||--o{ TICKETS : "submits / owns / resolves"
     DEPARTMENTS ||--o{ ROUTING_RULES : "routes to"
     DEPARTMENTS ||--o{ TICKETS : "assigned dept"
@@ -45,14 +49,14 @@ erDiagram
     TICKETS ||--o{ FAILED_INTEGRATIONS : "DLQ retries"
 ```
 
-### 2.2 Complete 28-Table Reference
+### 2.2 Complete 29-Table Reference
 
 | # | Table | Primary Key | Foreign Keys & Unique Constraints | Key Columns & Purpose |
 |---|---|---|---|---|
 | 1 | `users` | `id BIGINT` | `UNIQUE(username)`, `UNIQUE(employee_id)`, `UNIQUE(email)` | `password_hash`, `full_name`, `department`, `location`, `manager_name`, `contact_phone`, `is_active`, `failed_login_attempts`, `lockout_until`, `token_revoked_before`. |
 | 2 | `user_roles` | `(user_id, role_name)` | `FK user_id -> users(id) ON DELETE CASCADE` | Element collection storing `ROLE_REQUESTER`, `ROLE_SUPPORT_AGENT`, `ROLE_RESOLVER`, `ROLE_ADMINISTRATOR`. |
 | 3 | `refresh_tokens` | `id BIGINT` | `UNIQUE(token_hash)`, `FK user_id -> users(id) ON DELETE CASCADE` | SHA-256 `token_hash` (never raw token), `expires_at`, `is_revoked`, `revoked_at`, `replaced_by_hash`. |
-| 4 | `departments` | `id BIGINT` | `UNIQUE(code)` | `code`, `name`, `description`, `is_active` — whitelist for AI triage & manual routing (`FR-07`). |
+| 4 | `departments` | `id BIGINT` | `UNIQUE(code)` | `code`, `name`, `description`, `is_active`, `jira_project_key` — whitelist & Jira project mapping for AI triage & manual routing (`FR-07`, `V10`). |
 | 5 | `routing_rules` | `id BIGINT` | `FK target_department_id -> departments(id)` | `rule_name`, `category_pattern`, `keyword_pattern`, `priority_order`, `is_active`. |
 | 6 | `system_configurations` | `config_key VARCHAR(100)` | — | `config_value`, `value_type` (`INTEGER`, `DECIMAL`, `STRING`, `BOOLEAN`), `description`, `updated_by`, `updated_at`. |
 | 7 | `business_calendars` | `id BIGINT` | `UNIQUE(calendar_name)` | `timezone`, `work_start_time`, `work_end_time`, `work_days`, `is_default`. |
@@ -75,8 +79,9 @@ erDiagram
 | 24 | `notification_deliveries` | `id BIGINT` | — | Delivery audit log: `ticket_id`, `rule_id`, `event_type`, `channel`, `recipient`, `subject`, `payload`, `status`, `error_message`, `sent_at`. |
 | 25 | `job_queue_backup` | `id BIGINT` | `UNIQUE(job_id)` | Durable queue store: `queue_name`, `payload_json`, `status` (`PENDING`, `PROCESSING`, `COMPLETED`, `FAILED`, `DEAD_LETTER`), `locked_by`, `lease_expires_at`, `retry_count`, `max_retries`, `next_retry_at`, `error_message`. |
 | 26 | `audit_log` | `id BIGINT` | `UNIQUE uk_audit_event_uuid (event_uuid)` | Tamper-evident ledger: `entity_type`, `entity_id`, `action`, `actor_id`, `actor_type`, `actor_role`, `details`, `previous_hash`, `current_hash`, `created_at TIMESTAMP(6)`. |
-| 27 | `audit_chain_lock` | `id BIGINT` | Singleton row `id = 1` | Pessimistic write lock target (`SELECT ... FOR UPDATE`) serializing hash-chain appends across replicas. |
-| 28 | `sla_policy_documents` | `id BIGINT` | `INDEX idx_sla_doc_active (is_active, uploaded_at)` | Versioned AI SLA policy files: `version_number`, `file_name`, `content_type`, `file_size_bytes`, `checksum_sha256`, `storage_key`, `extracted_text`, `is_active`, `uploaded_by`, `uploaded_at`. |
+| 27 | `audit_chain_lock` | `id BIGINT` | Singleton row `id = 1` | Pessimistic write lock target (`SELECT ... FOR UPDATE`) storing `last_hash` (`V8`) to serialize hash-chain appends across replicas. |
+| 28 | `sla_policy_documents` | `id BIGINT` | `UNIQUE uk_sla_policy_doc_version (version_number)`, `INDEX idx_sla_doc_active (is_active, uploaded_at)` | Versioned AI SLA policy files: `version_number`, `file_name`, `content_type`, `file_size_bytes`, `checksum_sha256`, `storage_key`, `extracted_text` (`MEDIUMTEXT`), `is_active`, `uploaded_by`, `uploaded_at`. |
+| 29 | `user_jira_connections` | `id BIGINT` | `UNIQUE uk_user_jira_conn_user (user_id)`, `FK user_id -> users(id) ON DELETE CASCADE` | Per-user linked Jira Cloud credentials (`V9`): `jira_site_url`, `jira_email`, `jira_account_id`, `api_token_enc` (AES-256-GCM ciphertext), `connected_at`, `updated_at`. |
 
 ---
 
@@ -94,13 +99,13 @@ erDiagram
 - **Atomic Account Lockout:** Failed logins execute atomic SQL `UserRepository.incrementFailedLoginAttempts`. Reaching `auth.max-failed-attempts` (default `5`) sets `lockout_until = now + 15m` (`auth.lockout-minutes`), logs `ACCOUNT_LOCKED` (`REQUIRES_NEW`), and rejects requests with `403 ACCOUNT_LOCKED` until expiry.
 
 ### 3.3 Attachment Security Pipeline (`FileContentValidator`, `DefaultMalwareScanner`, `S3StorageService`)
-1. **Count & Size Enforcement:** `FileContentValidator` queries `DynamicConfigService` keys `attachments.max-files` and `attachments.max-size-bytes` (falling back to `dos.attachments.max-files` = `5` and `dos.attachments.max-size-bytes` = `10485760` bytes / 10 MB) alongside Spring multipart limits (`10MB` file / `50MB` request) and Nginx `client_max_body_size 50M`. *(Note: `V2__seed_initial_data.sql` and `DataSeeder` seed singular `attachment.max-count` and `attachment.max-size-bytes`.)*
+1. **Count & Size Enforcement:** `FileContentValidator` queries `DynamicConfigService` keys `attachment.max-count` and `attachment.max-size-bytes` (falling back to `dos.attachments.max-files` = `5` and `dos.attachments.max-size-bytes` = `10485760` bytes / 10 MB) alongside Spring multipart limits (`10MB` file / `50MB` request) and Nginx `client_max_body_size 50M`.
 2. **Pure Magic-Byte Detection:** Inspects raw byte streams via `org.apache.tika.Tika#detect(InputStream)` without filename hints, allowing **only** `image/png`, `image/jpeg`, `image/gif`, and `image/webp`. Polyglot or spoofed extensions throw `400 INVALID_FILE_TYPE`.
 3. **EXIF / Metadata Stripping (`sanitizeBytes`):**
    - `image/png`: Strips `eXIf`, `tEXt`, `zTXt`, and `iTXt` chunks and re-encodes via `ImageIO`.
    - `image/jpeg`: Strips `APP1` (EXIF/XMP), `APP2` (ICC/FPXR), `APP13` (IPTC), and `COM` (`0xFE`) segments via `stripJpegAppSegments`, then re-encodes via `ImageIO` (falling back to segment-stripped bytes).
    - `image/webp`: Parses the RIFF container and removes `EXIF` and `XMP ` chunks while recomputing the RIFF payload length header.
-4. **Malware Scanning (`DefaultMalwareScanner`):** Scans sanitized bytes for EICAR signatures and optionally streams bytes over TCP (`zINSTREAM\0`) to a ClamAV daemon (`dos.attachments.malware-scan.clamav-enabled=true`). Non-`CLEAN` files are rejected (`400 MALWARE_DETECTED`) and never served by `AttachmentService.validateAttachmentAccess`.
+4. **Malware Scanning (`DefaultMalwareScanner`):** Scans sanitized bytes for EICAR signatures and optionally streams bytes over TCP (`zINSTREAM\0`) to a ClamAV daemon (`dos.attachments.malware-scan.clamav-enabled=true`). Uploads fail closed (`400 MALWARE_DETECTED` on hit or `503 MALWARE_SCAN_FAILED` if scanner errors) and non-`CLEAN` files are never served by `AttachmentService`.
 5. **Object Storage & Compensation Cleanup (`AttachmentService`, `S3StorageService`):** Computes SHA-256 checksums, stores objects with path-style addressing (`dos-attachments` bucket), supports time-limited S3 presigned URLs (`presigned-url-expiration-seconds: 900`), and deletes already-uploaded S3 keys if a multi-file upload batch fails mid-transaction.
 
 ### 3.4 Log Redaction & Data Retention
@@ -110,16 +115,18 @@ erDiagram
 ### 3.5 Admin Governance, SLA Policy Documents & Multi-Provider AI / Integration Auth
 - **Administrator Member Controls (`AdminUserService`):** Onboarding (`POST /api/v1/admin/users`) generates a 14-character `SecureRandom` temporary password that is BCrypt-hashed before persistence, returned once in `CreateMemberResponse`, and never written to application logs or audit payloads (`USER_CREATED`). Role mutations (`PUT /api/v1/admin/users/{userId}/roles`) enforce self-lockout protection (an Administrator cannot remove their own `ROLE_ADMINISTRATOR`), write `USER_ROLES_UPDATED` audit entries, and immediately revoke all active user sessions so stale JWT role claims cannot be reused.
 - **SLA Policy Document Security (`SlaPolicyDocumentService` & `PromptSanitizer`):** Uploads validate extension and Apache Tika magic bytes for `.pdf`, `.docx`, `.txt`, and `.md` (10 MB limit), scan via `MalwareScanner`, extract clean UTF-8 text via Apache PDFBox 3.0.3 / Apache POI 5.3.0, compute SHA-256 checksums, persist binaries via `StorageService` with `TransactionSynchronization.afterCompletion(STATUS_ROLLED_BACK)` cleanup, audit `SLA_POLICY_DOC_UPLOADED` / `SLA_POLICY_DOC_ACTIVATED`, and escape `</?sla_policy_document>` closing tags before prompt injection.
-- **AI Provider & Integration Credential Hygiene (`GeminiTriageClient` & `HttpJiraClient`):** `GeminiTriageClient` transmits `GEMINI_API_KEY` exclusively in the `x-goog-api-key` HTTP header (never in URL query parameters). `HttpJiraClient` constructs `Authorization` headers deterministically from `JIRA_USERNAME` + `JIRA_AUTH_TOKEN` (`Basic Base64(username:token)`, explicit `Basic`/`Bearer` passthrough, or `Bearer` fallback) without logging secrets.
+- **AI Provider, Per-User Jira Encryption & Integration Auth (`GeminiTriageClient`, `JiraTokenEncryptionService`, `UserJiraConnectionService`, `HttpJiraClient`):** `GeminiTriageClient` transmits `GEMINI_API_KEY` exclusively in the `x-goog-api-key` HTTP header (never in URL query parameters). `JiraTokenEncryptionService` encrypts per-user Jira API tokens at rest using `AES/GCM/NoPadding` with a 12-byte `SecureRandom` IV and 128-bit GCM auth tag (`Base64(iv || ciphertext)`), requiring a 32-byte Base64 `JIRA_TOKEN_ENCRYPTION_KEY` in `prod` (failing fast on startup if missing/invalid) while using a deterministic dev-only fallback in non-`prod`. `UserJiraConnectionService` enforces HTTPS and blocks private/loopback/link-local targets in `prod` (SSRF guard) before verifying `/rest/api/2/myself` outside DB transactions, auditing `JIRA_ACCOUNT_CONNECTED` / `JIRA_ACCOUNT_DISCONNECTED` without ever returning or logging tokens. Resolver issue create/link calls use the acting user's decrypted token, whereas automated department routing (`JIRA_ISSUE_AUTO_CREATED`), ownership comments, and SLA deadline alerts authenticate with the shared service account (`JIRA_USERNAME` + `JIRA_AUTH_TOKEN`) and tag resolvers via `[~accountid:<jiraAccountId>]`.
 
 ---
 
 ## 4. Production Deployment Runbook & Checklist
 
 ### 4.1 Mandatory Secrets & `prod` Fail-Fast Guards
-Before starting with `SPRING_PROFILES_ACTIVE=prod`, verify every item below (`DosSupportApplication` intentionally aborts startup if any `prod` guard fails):
+Before starting with `SPRING_PROFILES_ACTIVE=prod`, verify every item below (`SupportApplication` intentionally aborts startup if any `prod` guard fails):
 - [ ] **`JWT_SECRET` (or `JWT_SECRETS`):** Cryptographically random Base64 secret >= 32 decoded bytes (`openssl rand -base64 32`), distinct from the `dev` secret.
 - [ ] **`ASSIGNMENT_WEBHOOK_SECRET`:** Non-blank high-entropy HMAC secret, distinct from the `dev` secret, with `ASSIGNMENT_WEBHOOK_SIGNATURE_VERIFICATION_ENABLED=true`.
+- [ ] **`JIRA_TOKEN_ENCRYPTION_KEY`:** Mandatory 32-byte Base64 AES-256-GCM key (`openssl rand -base64 32`) in `prod` for `user_jira_connections` encryption.
+- [ ] **`JIRA_WEBHOOK_SECRET` & `ADO_WEBHOOK_SECRET`:** Non-blank shared/HMAC secrets whenever `JIRA_MOCK_ENABLED=false` / `ADO_MOCK_ENABLED=false` in `prod`.
 - [ ] **`CORS_ALLOWED_ORIGINS`:** Explicit comma-separated HTTPS origin URLs (wildcard `*` is rejected in `prod` because `allowCredentials=true`).
 - [ ] **`COOKIE_SECURE=true`:** Ensure TLS termination (`https://` or `X-Forwarded-Proto: https`) is active in front of Nginx/Ingress so `Secure; HttpOnly; SameSite=Strict` cookies transmit properly.
 - [ ] **Database, Redis & S3 Credentials:** Strong `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD`, `REDIS_PASSWORD` (with `--appendonly yes`), `S3_ACCESS_KEY`, and `S3_SECRET_KEY`.
@@ -143,3 +150,6 @@ Before starting with `SPRING_PROFILES_ACTIVE=prod`, verify every item below (`Do
   - `dos.queue.redis.outage` (gauge `0`/`1`) & `dos.queue.dead_letter.count` (gauge)
   - `dos.auth.lockouts` (counter) & `dos.auth.denylist.redis_fallback` (counter, tag `operation`)
   - **Prometheus & Actuator Scrape Endpoint (`NFR-09`):** `prod` exposes `management.endpoints.web.exposure.include: health,metrics,prometheus` (`show-details: never`), with `/actuator/**` beyond `/actuator/health` protected behind `ROLE_ADMINISTRATOR` in `SecurityConfig`.
+
+### 4.4 Schema & Testcontainers Parity Verification
+- `MySqlFlywayAndAuditParityTest` executes Flyway `V1`–`V10` and Hibernate `ddl-auto=validate` against MySQL 8.4 (via Testcontainers when Docker is available, or `DOS_MYSQL_TEST_URL` when supplied). `support-backend/src/test/resources/docker-java.properties` pins `api.version=1.44` for Docker Engine 29+ Testcontainers compatibility.

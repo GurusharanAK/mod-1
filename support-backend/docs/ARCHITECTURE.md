@@ -1,6 +1,6 @@
 # System Architecture & Core Engines — Module 01 (Support & Bug Raising)
 
-> **Source of Truth**: Live codebase (`backend/src/main/**`, `frontend/src/**`) aligned with **Module 01 SRS v1.2**
+> **Source of Truth**: Live codebase (`support-backend/src/main/**`, `support-frontend/src/**`) aligned with **Module 01 SRS v1.2**
 
 ---
 
@@ -26,7 +26,7 @@ flowchart LR
     end
 
     subgraph Data["Persistence & Coordination"]
-        MYSQL[("MySQL 8.0\n28 Application Tables + Flyway V1-V7")]
+        MYSQL[("MySQL 8.0\n29 Application Tables + Flyway V1-V10")]
         REDIS[("Redis 7 + Redisson\nQueues, Token Denylist, Rate Limits, Distributed Locks")]
         S3[("MinIO / AWS S3\nSanitized Attachments & SLA Policy Docs")]
     end
@@ -58,34 +58,34 @@ flowchart LR
 
 ## 1. Modular Package & Console Architecture
 
-### 1.1 Backend Domain Packages (`com.org.dos.support`)
-The Spring Boot 3.3.4 monolith is structured as domain-aligned vertical modules under `backend/src/main/java/com/org/dos/support`:
+### 1.1 Backend Layered Package Architecture (`com.org.dos.support`)
+The Spring Boot 3.3.4 monolith (`SupportApplication.java`) is organized into standardized layered packages under `support-backend/src/main/java/com/org/dos/support`:
 
-| Package | Responsibility & Key Classes |
+| Layer / Package | Responsibility & Key Classes |
 |---|---|
-| `auth` | Stateless JWT issuing & `kid` key rotation (`JwtTokenProvider`), dual-layer Redis + in-memory revocation (`RedisTokenDenylistService`), filter chain (`SecurityConfig`, `JwtAuthFilter`, `CsrfOriginValidationFilter`, `LoginRateLimitFilter`), refresh-token rotation & lockouts (`AuthService`), `AuthController`, `DevLoginController`. |
-| `ticket` | Core `Ticket`, `TicketComment`, `TicketStatusHistory`, and `TicketNumberSequence` entities; UTC date sequence generator (`TicketNumberGenerator`, with `PROPAGATION_REQUIRES_NEW` sequence isolation); dynamic JPA Specifications (`TicketSpecifications`); IDOR-guarded `TicketService` & `TicketCommentService`; 14-enum-value lifecycle state machine (`TicketStateMachineService`); 5-business-day auto-close & 72h `PENDING_REQUESTER` timeout scheduler (`ticket.scheduler.AutoCloseScheduler`). |
-| `attachment` | Magic-byte inspection via Apache Tika & EXIF/XMP chunk stripping (`FileContentValidator`), EICAR + optional ClamAV TCP `INSTREAM` scanning (`DefaultMalwareScanner`), `LocalStorageService` & MinIO/AWS `S3StorageService` (with presigned URL support and compensation cleanup on failed uploads), `AttachmentService`. |
-| `triage` | Three-phase non-blocking AI pipeline (`TriageService`, `+sla-doc-vN` prompt versioning), prompt boundary isolation, SLA policy injection & PII/secret redaction (`PromptSanitizer`), strict RFC 8259 output schema validator (`TriageOutputValidator`), `RoutingTriageClient` (`@Primary` runtime router via `ai.triage.provider`), `ClaudeTriageClient`, `GeminiTriageClient`, non-prod `LocalFallbackTriageClient`, `TriageQueueWorker`, `ManualTriageController`. |
-| `sla` | Business-hours & holiday deadline math (`SlaDeadlineCalculator`), policy target resolution, `PENDING_REQUESTER` pause/resume shifting, idempotent `50%/75%/90%` warning & breach emission (`SlaCalculationService`), versioned AI SLA policy documents (`SlaPolicyDocument`, `SlaPolicyDocumentRepository`, `SlaPolicyDocumentService`), `sla.scheduler.SlaEvaluationScheduler`. |
-| `integration` | External Assignment dispatch, explicit Resolver/Admin ownership acceptance (`acceptTicket`), reassignment & escalation (`AssignmentService`, `AssignmentDispatchWorker`, `AssignmentWebhookSecurityService`); Jira (`JiraService`, `HttpJiraClient`, `JiraWebhookController`); Azure DevOps (`AdoService`, `HttpAzureDevOpsClient`, `AdoWebhookController`); conflict resolution (`IntegrationConflictResolver`); Phase 2 Git stub (`GitIntegrationClient`); DLQ exponential retry (`IntegrationRetryService`). |
-| `notification` | Event-driven rule matching (`NotificationRule`, `NotificationDelivery`), `EmailNotificationChannel`, `WebhookNotificationChannel`, `NotificationService`, durable async `NotificationDispatchWorker`. |
-| `queue` | MySQL-durable Redis queue (`JobQueueService`, `JobQueueBackup`), post-commit Redis push (`TransactionSynchronization.afterCommit`), atomic worker leases, 15s heartbeats, and `DEAD_LETTER` replay. |
-| `audit` | Append-only tamper-evident ledger (`AuditLog`), singleton pessimistic serializer (`AuditChainLock`), canonical sorted-key JSON & SHA-256 chain computation (`AuditHashChainService`), chunked chain verifier (`AuditService`). |
-| `admin` | Runtime parameter management with Redis cache eviction (`DynamicConfigService`, `AdminConfigService`), department/routing/calendar/SLA/notification/DLQ APIs (`AdminConfigController`), member onboarding/role management & session revocation (`AdminUserService`, `AdminUserController`), SLA policy document management (`AdminSlaDocumentController`). |
-| `retention` | Scheduled attachment purge (`retention.attachment-days`) and decoupled closed-ticket requester PII anonymization (`retention.closed-ticket-days`, `RETENTION_PII_ANONYMIZED`) on expired `CLOSED` tickets with per-ticket `PROPAGATION_REQUIRES_NEW` isolation (`DataRetentionScheduler`). |
-| `common` | Seeded baseline data (`DataSeeder`), Redisson wrapper (`DistributedLockService`), 6-thread `SchedulingConfig`, Micrometer Prometheus counters/timers (`SupportMetricsService`), Logback PII/secret scrubber (`SanitizingMessageConverter`), `GlobalExceptionHandler`. |
+| `config` | Infrastructure & bootstrap configuration (`DataSeeder`, `RedisConfig`, `RestClientConfig`, `SchedulingConfig`). |
+| `controller.<feature>` | Thin REST & webhook endpoints across 19 `@RestController`s (`admin`, `attachment`, `audit`, `auth`, `integration` incl. `UserJiraConnectionController`, `ticket`, `triage`). |
+| `service.<feature>` | Core business rules, async workers, notification channels (`EmailNotificationChannel`, `WebhookNotificationChannel`), `TicketStateMachineService`, `TriageService` / `RoutingTriageClient` (`ClaudeTriageClient`, `GeminiTriageClient`), `SlaCalculationService` / `SlaPolicyDocumentService`, `AssignmentService`, `JiraService` (automatic department notifications & ownership comments) / `UserJiraConnectionService` / `HttpJiraClient`, `AdoService`, `AuditService`, `JobQueueService`, `AutoCloseScheduler`, `SlaEvaluationScheduler`, `DataRetentionScheduler`. |
+| `repository` | All 29 Spring Data JPA repositories & dynamic specifications (`TicketSpecifications`, `AuditChainLockRepository`, `UserJiraConnectionRepository`, etc.). |
+| `entity` | All 29 JPA `@Entity` models matching Flyway `V1`–`V10` (`Ticket`, `Department`, `UserJiraConnection`, `AuditLog`, `AuditChainLock`, `SlaPolicyDocument`, etc.). |
+| `enums` | Shared domain enums (`TicketStatus`, `TicketPriority`, `TicketType`, `ErrorCode`, `ScanStatus`, etc.). |
+| `request` & `response` | Validated HTTP API contracts (`*Request`, `*Response`, `ErrorResponse`, `ConnectJiraAccountRequest`, `JiraConnectionStatusResponse`, `AdminMemberResponse`, `DepartmentResponse`). |
+| `dto` | Internal and external integration transfer objects (`ResolvedJiraCredentials`, `TriageClassificationResult`, `AssignmentDispatchResult`, `GitCommitDto`, `GitPullRequestDto`). |
+| `security` | `SecurityConfig`, `JwtAuthFilter`, `JwtTokenProvider` (`kid` rotation), `RedisTokenDenylistService`, `CsrfOriginValidationFilter`, `LoginRateLimitFilter`, `AssignmentWebhookSecurityService`, `JiraTokenEncryptionService` (AES-256-GCM), `UserContext`, `UserPrincipal`. |
+| `exception` | `GlobalExceptionHandler`, `BusinessException`, `TransientTriageException`. |
+| `util` | `DistributedLockService`, `SanitizingMessageConverter`, `SupportMetricsService`, `SlaDeadlineCalculator`, `PromptSanitizer`, `TriageOutputValidator`. |
 
-### 1.2 Frontend Console Architecture (`frontend/src`)
-The React 19 + TypeScript 6 single-page application uses an Axios client (`services/api.ts`) with in-memory JWT storage, automatic `401` single-flight `/auth/refresh` queue replay, and `XSRF-TOKEN` -> `X-XSRF-TOKEN` propagation:
+### 1.2 Frontend Console Architecture (`support-frontend/src`)
+The React 19 + TypeScript 6 + Vite 8 single-page application routes all HTTP traffic through `services/apiClient.ts` (`VITE_API_BASE_URL || '/api/v1'`) with in-memory JWT storage, automatic `401` single-flight `/auth/refresh` queue replay, and `XSRF-TOKEN` -> `X-XSRF-TOKEN` propagation, fronted by feature service modules (`authService.ts`, `ticketService.ts`, `triageService.ts`, `integrationService.ts`, `adminService.ts`) and the `services/api.ts` facade:
 
-- **App Shell & Sticky Sidebar (`App.tsx`, `components/Header.tsx`, `index.css`):** Desktop layout uses `.app-shell { display: flex; align-items: flex-start; min-height: 100dvh }` with `.app-sidebar` locked to `position: sticky; top: 0; height: 100dvh; overflow-y: auto` and `.sidebar-footer { margin-top: auto }`, keeping navigation and `Sign Out` permanently visible regardless of `<main class="main-workspace">` scroll height while collapsing cleanly below `768px`.
-- **Role-Scoped Consoles:**
-  - `RequesterPortal.tsx` — Single-screen ticket submission with client-side image preview/validation, own-ticket search, public comment replies, closure confirmation, cancellation, and 14-day reopening.
-  - `AgentConsole.tsx` — Manual Triage Queue (`MANUAL_TRIAGE`) and global ticket search, AI confidence/rationale/symptom inspection, human classification overrides (`ModalDialog`), AI confirmation, and reassignments.
-  - `ResolverConsole.tsx` — Split-pane department/assigned queue, ownership badges (`Owned by You`, `Assigned: <name>`, `Unassigned (Dept Queue)`), one-click **Accept Ticket** (`If-Match` concurrency-guarded), lifecycle transitions (`IN_PROGRESS`, `PENDING_REQUESTER`, `RESOLVED`, `DUPLICATE`, `REJECTED`), internal/public notes, and 1-click Jira / Azure DevOps linking & sync (enforcing numeric ADO Work Item IDs, accepting optional `#` or `ADO-` prefix).
-  - `AdminConsole.tsx` — 8 governance tabs: **Cryptographic Audit Trail** (live SHA-256 chain verification), **Ticket Queue & Ownership** (cross-department ownership acceptance & inspection modal), **Members** (searchable organization directory, **Add Member** modal displaying a one-time temporary password banner, and **Edit Roles** modal with self-lockout protection and immediate session revocation), **Dynamic Configurations** (including a `<select>` dropdown for `ai.triage.provider`: `CLAUDE` / `GEMINI`), **Resolver Departments & Routing Rules**, **SLA Policies & Calendars** (including the **AI SLA Policy Document** panel for uploading `.pdf`/`.docx`/`.txt`/`.md` policy documents, inspecting extracted text previews, activating versions, and downloading originals), **Dead-Letter Queue (DLQ)** (integration & job queue replay), and **Notification Rules**.
-- **Accessible Primitives:** `ModalDialog.tsx` implements `role="dialog"`, `aria-modal="true"`, focus trapping, `Escape` dismissal, and trigger focus restoration without stealing focus across controlled state re-renders.
+- **Routing, Shell & Sticky Sidebar (`App.tsx`, `routes/AppRoutes.tsx`, `routes/ProtectedRoute.tsx`, `components/layout/Header.tsx`, `styles/index.css`):** `App.tsx` wraps `<AppRoutes />` in `AuthProvider`, using `hooks/useAuth.ts` and `ProtectedRoute.tsx` for role enforcement. Desktop layout uses `.app-shell { display: flex; align-items: flex-start; min-height: 100dvh }` with `.app-sidebar` locked to `position: sticky; top: 0; height: 100dvh; overflow-y: auto` and `.sidebar-footer { margin-top: auto }`, keeping navigation, Change Password, Jira Account connection modal, and `Sign Out` visible regardless of `<main class="main-workspace">` scroll height while collapsing cleanly below `768px`.
+- **Role-Scoped Pages (`pages/<feature>/`):**
+  - `pages/login/LoginPage.tsx` — Credential login with validation and password visibility toggle.
+  - `pages/requester/RequesterPortal.tsx` — Single-screen ticket submission with client-side image preview/validation, own-ticket search, public comment replies, closure confirmation, cancellation, and 14-day reopening.
+  - `pages/agent/AgentConsole.tsx` — Manual Triage Queue (`MANUAL_TRIAGE`) and global ticket search, AI confidence/rationale/symptom inspection, human classification overrides (`ModalDialog`), AI confirmation, and reassignments.
+  - `pages/resolver/ResolverConsole.tsx` — Split-pane department/assigned queue (including `REOPENED` tickets), unlinked-Jira prompt banner, ownership badges (`Owned by You`, `Assigned: <name>`, `Unassigned (Dept Queue)`), one-click **Accept Ticket** (`If-Match` concurrency-guarded), lifecycle transitions (`IN_PROGRESS`, `PENDING_REQUESTER`, `RESOLVED`, `DUPLICATE`, `REJECTED`), internal/public notes, and 1-click Jira (authenticated via the Resolver's linked token) / Azure DevOps linking & sync (enforcing numeric ADO Work Item IDs, accepting optional `#` or `ADO-` prefix).
+  - `pages/admin/AdminConsole.tsx` — 8 governance tabs: **Cryptographic Audit Trail** (live SHA-256 chain verification), **Ticket Queue & Ownership** (cross-department ownership acceptance & inspection modal), **Members** (searchable organization directory with **Jira** `Connected` / `Not Linked` status column, **Add Member** modal displaying a one-time temporary password banner, and **Edit Roles** modal with self-lockout protection and immediate session revocation), **Dynamic Configurations** (including a `<select>` dropdown for `ai.triage.provider`: `CLAUDE` / `GEMINI`), **Resolver Departments & Routing Rules**, **SLA Policies & Calendars** (including the **AI SLA Policy Document** panel for uploading `.pdf`/`.docx`/`.txt`/`.md` policy documents, inspecting extracted text previews, activating versions, and downloading originals), **Dead-Letter Queue (DLQ)** (integration & job queue replay), and **Notification Rules**.
+- **Shared & Feature Components (`components/`):** `components/common/ModalDialog.tsx` implements `role="dialog"`, `aria-modal="true"`, focus trapping, `Escape` dismissal, and trigger focus restoration without stealing focus across controlled state re-renders; `components/ticket/TicketAttachmentsView.tsx` and `TicketHistoryView.tsx` render shared attachment download and audit history views.
 
 ---
 
@@ -179,7 +179,7 @@ Role permissions are evaluated **before** the state-matrix check (`validateRoleP
 
 ---
 
-## 3. SLA & Escalation Engine (`com.org.dos.support.sla`)
+## 3. SLA & Escalation Engine (`service.sla` & `util.SlaDeadlineCalculator`)
 
 ### 3.1 Policy Matching Rules (`SlaCalculationService.resolvePolicy`)
 When a ticket is classified or escalated, `SlaCalculationService` selects an active `SlaPolicy` in deterministic precedence order:
@@ -211,7 +211,7 @@ When a ticket is classified or escalated, `SlaCalculationService` selects an act
 
 ---
 
-## 4. AI Triage & Safety Pipeline (`com.org.dos.support.triage`)
+## 4. AI Triage & Safety Pipeline (`service.triage` & `util.PromptSanitizer`)
 
 ```mermaid
 flowchart TD
@@ -251,11 +251,11 @@ All cluster-wide periodic tasks run on a 6-thread `ThreadPoolTaskScheduler` (`Sc
 
 ---
 
-## 6. Tamper-Evident Cryptographic Audit Log (`com.org.dos.support.audit`)
+## 6. Tamper-Evident Cryptographic Audit Log (`service.audit` & `entity.AuditChainLock`)
 
 Every ticket lifecycle mutation, triage decision, assignment/acceptance, SLA warning/breach, integration action, security event, and admin configuration update is recorded in `audit_log` via `AuditService` + `AuditHashChainService`:
 
-1. **Cluster-Wide Chain Serialization:** `AuditService.acquireChainLock()` acquires a pessimistic write lock (`SELECT ... FOR UPDATE`, 5s timeout) on singleton row `audit_chain_lock.id = 1` before reading the latest entry's `current_hash`, preventing chain forks under concurrent multi-instance writes.
+1. **Cluster-Wide Chain Serialization:** `AuditService` acquires a pessimistic write lock (`SELECT ... FOR UPDATE`, 5s timeout) on singleton row `audit_chain_lock.id = 1` and reads/updates `audit_chain_lock.last_hash` (`V8`) directly under the lock, preventing MySQL 8 `REPEATABLE_READ` MVCC snapshot forks under concurrent multi-instance writes.
 2. **Genesis Seed:** The first record chains from the 64-zero genesis hash:
    `0000000000000000000000000000000000000000000000000000000000000000`
 3. **Deterministic Single-Insert Hashing:** Each entry generates an immutable `eventUuid` (`UUID.randomUUID()`), canonicalizes `details` into alphabetically key-sorted JSON (`ORDER_MAP_ENTRIES_BY_KEYS` + `SORT_PROPERTIES_ALPHABETICALLY`), truncates `createdAt` to UTC milliseconds (`ChronoUnit.MILLIS`), and computes:

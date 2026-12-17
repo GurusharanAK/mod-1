@@ -19,7 +19,7 @@ flowchart TD
 
 ### Security Posture:
 - **Single Public Ingress:** Only the frontend container binds to the host port (`80:80`). Internal services (`backend`, `mysql`, `redis`, `minio`) are inaccessible from outside the Docker host.
-- **Non-Root Execution:** Backend runs under unprivileged system user `appuser:appgroup` (UID/GID 1001). Frontend static assets are served via Nginx (`frontend/nginx.conf`).
+- **Non-Root Execution:** Backend runs under unprivileged system user `appuser:appgroup` (UID/GID 1001). Frontend static assets are served via Nginx (`support-frontend/nginx.conf`).
 - **Zero Hardcoded Secrets:** All credentials, database passwords, JWT secrets, Redis passwords, and API keys are injected via environment variables (`.env`).
 - **Path-Style Object Storage:** In production (`SPRING_PROFILES_ACTIVE=prod`), the backend activates `S3StorageService` targeting `S3_ENDPOINT` (`http://minio:9000` by default) with path-style access and auto-creates `S3_BUCKET` if missing.
 
@@ -27,7 +27,7 @@ flowchart TD
 
 ## 2. Prerequisites
 
-- **Docker:** Version 20.10+ (or Docker Desktop 4.x+)
+- **Docker:** Version 20.10+ (or Docker Desktop 4.x+); for Docker Engine 29+ running backend Testcontainers (`MySqlFlywayAndAuditParityTest`), `support-backend/src/test/resources/docker-java.properties` configures `api.version=1.44`.
 - **Docker Compose:** Version 2.x+ (`docker compose` or `docker-compose`)
 - **System Memory:** Minimum 4GB RAM allocated to Docker engine.
 - **Ports:** Port `80` available on host (or override via `FRONTEND_PORT`).
@@ -65,7 +65,8 @@ flowchart TD
 | `CORS_ALLOWED_ORIGINS` | `http://localhost,http://localhost:80` | Comma-separated trusted browser origins (wildcards rejected in `prod`) |
 | `ASSIGNMENT_WEBHOOK_SECRET` | *(Required `:?`)* | Shared secret for HMAC-SHA256 assignment webhook validation |
 | `ASSIGNMENT_MOCK_ENABLED` | `false` | Enable/disable Assignment mock adapter (live endpoints use `ASSIGNMENT_BASE_URL`, `ASSIGNMENT_API_TOKEN`) |
-| `JIRA_MOCK_ENABLED` / `ADO_MOCK_ENABLED` | `false` | Enable/disable Jira & Azure DevOps mock adapters (`JIRA_*`, `ADO_*` wired in `docker-compose.yml`) |
+| `JIRA_MOCK_ENABLED` / `ADO_MOCK_ENABLED` | `false` | Enable/disable Jira & Azure DevOps mock adapters (`JIRA_BASE_URL`, shared service-account `JIRA_USERNAME` + `JIRA_AUTH_TOKEN` for automated notifications/mentions, `JIRA_WEBHOOK_SECRET`, `ADO_*`) |
+| `JIRA_TOKEN_ENCRYPTION_KEY` | *(Mandatory in `prod`)* | 32-byte Base64 AES-256-GCM key used by `JiraTokenEncryptionService` to encrypt per-user Jira API tokens in `user_jira_connections` (`openssl rand -base64 32`) |
 | `SPRING_MAIL_HOST` / `SPRING_MAIL_PORT` | `""` / `587` | Optional SMTP relay host/port (`SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD`, `MAIL_FROM`) |
 | `DOS_AI_PROVIDER` | `CLAUDE` | Default AI triage provider (`CLAUDE` or `GEMINI`) |
 | `ANTHROPIC_API_KEY` | `""` | Live Claude API key (**required** in `prod` when `CLAUDE` is active; no local fallback in `prod`) |
@@ -184,12 +185,12 @@ docker compose down -v
 ### 2. File Upload Returns 413 Request Entity Too Large
 - **Symptom:** Submitting ticket with multiple attachments fails with HTTP 413.
 - **Cause:** Upload size exceeds Nginx `client_max_body_size`.
-- **Fix:** `frontend/nginx.conf` is configured with `client_max_body_size 50M;`. Ensure custom Nginx overrides do not lower this value.
+- **Fix:** `support-frontend/nginx.conf` is configured with `client_max_body_size 50M;`. Ensure custom Nginx overrides do not lower this value.
 
 ### 3. Frontend Displays 502 Bad Gateway on `/api/`
 - **Symptom:** Frontend loads, but API requests fail with 502.
 - **Cause:** Backend is still initializing or Flyway migrations are executing.
-- **Fix:** Run `docker compose ps` and `docker compose logs backend`. Confirm Spring Boot outputs `Started DosSupportApplication in ... seconds`.
+- **Fix:** Run `docker compose ps` and `docker compose logs backend`. Confirm Spring Boot outputs `Started SupportApplication in ... seconds`.
 
 ### 4. Local Development Port Exposure
 If direct host access to MySQL, Redis, or MinIO Console is desired during local development, expose ports temporarily in `docker-compose.override.yml`:

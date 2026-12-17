@@ -13,16 +13,22 @@
 - **Single-Screen Intake & Sanitized Evidence (`FR-01`–`FR-04`, `FR-27`, `FR-28`):** Captures text descriptions up to 10,000 characters and up to 5 image attachments (`PNG`, `JPEG`, `GIF`, `WEBP`, up to 10 MB each), enforces Apache Tika magic-byte verification, strips EXIF/XMP metadata, scans for malware signatures, snapshots immutable requester attributes, allocates UTC date-scoped IDs (`DOS-YYYYMMDD-XXXX`), and acknowledges submissions asynchronously (`201 Created`).
 - **Multi-Provider Safety-Hardened AI Triage & Policy-Driven Priority (`FR-05`–`FR-10`, `FR-29`, `FR-31`):** Executes prompt-sanitized, PII-redacted classification via **Anthropic Claude** (`claude-3-5-sonnet-20241022`) or **Google Gemini** (`gemini-3.5-flash-lite`)—configured via `DOS_AI_PROVIDER` and switchable at runtime via `ai.triage.provider` (with deterministic rule fallback in non-production environments)—incorporates active versioned **SLA Policy Documents** (`.pdf`, `.docx`, `.txt`, `.md` extracted via Apache PDFBox/POI) to derive ticket priority (`P1`–`P4`), validates strict RFC 8259 JSON outputs against active departments and priority scales, auto-routes tickets meeting the configurable confidence threshold (`0.75`), and routes low-confidence or failed analyses to the Support Agent Manual Triage Queue.
 - **12-State Lifecycle, Ownership Acceptance & SLA Engine (`FR-11`–`FR-20`, `FR-32`–`FR-34`, `NFR-14`):** Enforces role- and department-scoped transitions with optimistic concurrency (`@Version` / `ETag` / `If-Match`), explicit `POST /api/v1/tickets/{ticketId}/accept` ownership claiming, business-hours & holiday deadline calculations, `PENDING_REQUESTER` clock pausing/resuming, `50%/75%/90%` warning & breach events, and 5-business-day auto-closure.
-- **Bi-Directional Engineering Integrations & Durable Queues (`FR-22`, `FR-23`, `FR-25`, `NFR-07`, `NFR-15`, `NFR-16`):** Connects with the external Assignment System, Atlassian Jira Cloud (supporting native nested Cloud webhooks and optional `JIRA_USERNAME` HTTP Basic Auth), and Azure DevOps (with numeric Work Item ID normalization/validation) using idempotency keys, HMAC-SHA256 / shared-secret webhooks, exponential backoff dead-letter retries, MySQL-backed Redis job queues (`job_queue_backup` + post-commit enqueue), and Redisson distributed scheduler locks.
+- **Bi-Directional Engineering Integrations & Durable Queues (`FR-22`, `FR-23`, `FR-25`, `NFR-07`, `NFR-15`, `NFR-16`):** Connects with the external Assignment System, Atlassian Jira Cloud (supporting dual authentication: AES-256-GCM encrypted per-user API tokens in `user_jira_connections` for Resolver issue creation/linking, and a shared service account `JIRA_USERNAME` + `JIRA_AUTH_TOKEN` for automated post-commit department routing notifications, ownership acceptance comments, and SLA alerts via `[~accountid:...]`, plus native nested Cloud webhooks), and Azure DevOps (with numeric Work Item ID normalization/validation) using idempotency keys, HMAC-SHA256 / shared-secret webhooks, exponential backoff dead-letter retries, MySQL-backed Redis job queues (`job_queue_backup` + post-commit enqueue), and Redisson distributed scheduler locks.
 - **Tamper-Evident Cryptographic Audit & Runtime Governance (`FR-26`, `FR-38`, `FR-41`, `NFR-06`, `NFR-17`):** Records state, security, SLA, membership, and configuration mutations in an append-only SHA-256 hash-chained `audit_log` verifiable from genesis, alongside zero-redeploy runtime configuration, versioned SLA policy document management, and Administrator member/role management with immediate session revocation and self-lockout protection.
 
 ### Documentation Suite
-- [System Architecture & Core Engines](docs/ARCHITECTURE.md)
-- [REST API & Webhook Reference](docs/API_REFERENCE.md)
-- [Database Schema, Security Controls & Production Runbook](docs/DATABASE_AND_SECURITY.md)
-- [Docker Deployment Guide](docs/DEPLOYMENT.md)
-- [SRS v1.2 Requirements Traceability Matrix](docs/TRACEABILITY.md)
-- [Architectural Assumptions (OQ-01–OQ-18)](docs/ASSUMPTIONS.md)
+- [Backend Module Guide](support-backend/README.md)
+- [Frontend Module Guide](support-frontend/README.md)
+- [System Architecture & Core Engines](support-backend/docs/ARCHITECTURE.md)
+- [REST API & Webhook Reference](support-backend/docs/API_REFERENCE.md)
+- [Database Schema, Security Controls & Production Runbook](support-backend/docs/DATABASE_AND_SECURITY.md)
+- [Docker Deployment Guide](support-backend/docs/DEPLOYMENT.md)
+- [SRS v1.2 Requirements Traceability Matrix](support-backend/docs/TRACEABILITY.md)
+- [Architectural Assumptions (OQ-01–OQ-18)](support-backend/docs/ASSUMPTIONS.md)
+
+### Repository Structure
+- `support-backend/` — Java 21 / Spring Boot 3.3.4 REST API & async workers (`SupportApplication`, Maven Wrapper `mvnw`/`mvnw.cmd`, layered `config/`, `controller/<feature>/`, `service/<feature>/`, `repository/`, `entity/`, `enums/`, `request/`, `response/`, `dto/`, `security/`, `exception/`, `util/`, Flyway `V1`–`V10`, and `support-backend/docs/`).
+- `support-frontend/` — React 19 / TypeScript 6 / Vite 8 SPA (`routes/`, `pages/{login,requester,agent,resolver,admin}/`, `components/{common,layout,ticket}/`, `services/{apiClient,*Service}.ts`, `context/`, `hooks/`, `styles/`).
 
 ---
 
@@ -48,7 +54,7 @@ flowchart LR
     end
 
     subgraph Data["Persistence & Coordination"]
-        MYSQL[("MySQL 8.0\n28 Application Tables + Flyway V1-V8")]
+        MYSQL[("MySQL 8.0\n29 Application Tables + Flyway V1-V10")]
         REDIS[("Redis 7 + Redisson\nQueues, Token Denylist, Rate Limits, Distributed Locks")]
         S3[("MinIO / AWS S3\nSanitized Attachments & SLA Policy Docs")]
     end
@@ -93,31 +99,32 @@ flowchart LR
 ## 4. Local Startup & Execution Guide
 
 ### Option A: Zero-Docker Quickstart (H2 In-Memory + Local Filesystem Storage)
-For rapid local development and UI walkthroughs without external MySQL, Redis, or MinIO services, combine the `local` and `dev` Spring profiles (`local` configures H2 in MySQL compatibility mode and local disk attachments; `dev` seeds the 4 persona users and enables `/api/v1/auth/dev-login`):
+For rapid local development and UI walkthroughs without external MySQL, Redis, or MinIO services, combine the `local` and `dev` Spring profiles (`local` configures H2 in MySQL compatibility mode and local disk attachments; `dev` seeds the persona users and enables `/api/v1/auth/dev-login`). Note that base `application.properties` is fail-closed with no default `dev` profile—always pass an explicit profile (`application-dev.properties`, `application-qa.properties`, `application-prod.properties`, or `application-local.properties`):
 
 1. **Start the Spring Boot Backend (`http://localhost:8080`):**
    ```bash
-   mvn -f backend/pom.xml spring-boot:run \
+   # Linux/macOS (or use .\support-backend\mvnw.cmd on Windows PowerShell)
+   ./support-backend/mvnw -f support-backend/pom.xml spring-boot:run \
      -Dspring-boot.run.profiles=local,dev \
      -Dspring-boot.run.useTestClasspath=true
    ```
 2. **Start the Vite Frontend Dev Server (`http://localhost:3000`):**
    ```bash
-   cd frontend
+   cd support-frontend
    npm install
    npm run dev
    ```
-   Vite automatically proxies `/api` and `/actuator` requests to `http://localhost:8080` (`frontend/vite.config.ts`).
+   Vite automatically proxies `/api` and `/actuator` requests to `http://localhost:8080` (`support-frontend/vite.config.ts`).
 
 ### Option B: Native Development Against Local MySQL 8, Redis 7 & MinIO
 1. Ensure MySQL 8.0 (`localhost:3306`, database `dos_support`), Redis 7 (`localhost:6379`), and optionally MinIO (`localhost:9000`) are running.
-2. Export environment variables (or rely on `application-dev.yml` defaults) and start the backend under the explicit `dev` profile (Flyway automatically applies migrations `V1`–`V8`):
+2. Export environment variables (or rely on `application-dev.properties` defaults) and start the backend under the explicit `dev` profile (Flyway automatically applies migrations `V1`–`V10`):
    ```bash
-   mvn -f backend/pom.xml spring-boot:run -Dspring-boot.run.profiles=dev
+   ./support-backend/mvnw -f support-backend/pom.xml spring-boot:run -Dspring-boot.run.profiles=dev
    ```
 3. Start the frontend in a second terminal:
    ```bash
-   cd frontend
+   cd support-frontend
    npm install
    npm run dev
    ```
@@ -141,12 +148,15 @@ For rapid local development and UI walkthroughs without external MySQL, Redis, o
    ```
 
 ### Running Automated Verification Suites
+- **Backend:** **317 tests** across **52 test files** (`0` failures, `0` errors, `0` skips — including `MySqlFlywayAndAuditParityTest` validating Flyway `V1`–`V10` and Hibernate `ddl-auto=validate` against MySQL 8.4 via Testcontainers; `support-backend/src/test/resources/docker-java.properties` sets `api.version=1.44` for Docker Engine 29+ compatibility).
+- **Frontend:** **63 tests** across **12 test files** (`npx tsc --noEmit`, `oxlint`, `vitest`, and `vite build` clean).
+
 ```bash
-# Backend unit & integration tests (JUnit 5 + MockMvc + WireMock)
-mvn -f backend/pom.xml test
+# Backend unit, integration & MySQL 8.4 Testcontainers parity suite
+./support-backend/mvnw -f support-backend/pom.xml clean test
 
 # Frontend type-check, lint, unit/component tests, and production bundle build
-cd frontend
+cd support-frontend
 npx tsc --noEmit && npm run lint && npm test -- --run && npm run build
 ```
 
@@ -169,9 +179,9 @@ In `dev` mode (`dos.auth.dev-login-enabled=true`), rapid role-switching is also 
 
 ## 6. Environment Variable Reference
 
-Extracted directly from `backend/src/main/resources/application.yml`, `.env.example`, and `docker-compose.yml`:
+Extracted directly from `support-backend/src/main/resources/application.properties`, `.env.example`, and `docker-compose.yml`:
 
-| Environment Variable | Spring Property | Default (`application.yml`) | Description |
+| Environment Variable | Spring Property | Default (`application.properties`) | Description |
 |---|---|---|---|
 | `SPRING_PROFILES_ACTIVE` | `spring.profiles.active` | *(none; fail-closed)* (`prod` in Docker) | Active runtime profile (`dev`, `local,dev`, `prod`, `test`). |
 | `FRONTEND_PORT` | *(Docker Compose)* | `80` | Host port mapped to the `dos-frontend` Nginx container. |
@@ -215,14 +225,19 @@ Extracted directly from `backend/src/main/resources/application.yml`, `.env.exam
 | `ASSIGNMENT_WEBHOOK_SIGNATURE_VERIFICATION_ENABLED` | `dos.integrations.assignment.webhook.signature-verification-enabled` | `true` | Enforces HMAC verification (`prod` refuses startup if `false`). |
 | `JIRA_BASE_URL` | `dos.integrations.jira.base-url` | `http://localhost:8088/jira` | Jira REST API base URL. |
 | `JIRA_MOCK_ENABLED` | `dos.integrations.jira.mock-enabled` | `true` (`false` in `prod`) | Toggles local mock Jira client vs live HTTP client. |
-| `JIRA_USERNAME` | `dos.integrations.jira.username` | `""` | Optional Jira Cloud account email/username; when paired with `JIRA_AUTH_TOKEN`, sends HTTP `Basic Base64(username:token)`. |
-| `JIRA_AUTH_TOKEN` | `dos.integrations.jira.auth-token` | `""` | Outbound Jira API token or explicit `Basic `/`Bearer ` credential header value. |
-| `JIRA_WEBHOOK_SECRET` | `dos.integrations.jira.webhook.secret` | `""` | Shared secret / HMAC key verifying `/api/v1/integrations/jira/webhook`. |
+| `JIRA_USERNAME` | `dos.integrations.jira.username` | `""` | Shared Jira Cloud service-account email/username; paired with `JIRA_AUTH_TOKEN` (`Basic Base64(username:token)`) for automated department routing notifications, ownership comments, and SLA alerts (`[~accountid:...]`) without self-notification suppression. |
+| `JIRA_AUTH_TOKEN` | `dos.integrations.jira.auth-token` | `""` | Outbound Jira service-account API token or explicit `Basic `/`Bearer ` credential header value. |
+| `JIRA_TOKEN_ENCRYPTION_KEY` | `dos.integrations.jira.token-encryption-key` | `""` *(mandatory in `prod`)* | 32-byte Base64 AES-256-GCM key used to encrypt per-user Jira API tokens at rest in `user_jira_connections` (non-`prod` falls back to a deterministic dev key). |
+| `JIRA_WEBHOOK_SECRET` | `dos.integrations.jira.webhook.secret` | `""` *(mandatory in `prod` when live)* | Shared secret / HMAC key verifying `/api/v1/integrations/jira/webhook`. |
 | `ADO_BASE_URL` | `dos.integrations.ado.base-url` | `http://localhost:8087/ado` | Azure DevOps organization/project base URL. |
 | `ADO_MOCK_ENABLED` | `dos.integrations.ado.mock-enabled` | `true` (`false` in `prod`) | Toggles local mock Azure DevOps client vs live HTTP client. |
 | `ADO_PAT` | `dos.integrations.ado.pat` | `""` | Azure DevOps Personal Access Token. |
-| `ADO_WEBHOOK_SECRET` | `dos.integrations.ado.webhook.secret` | `""` | Shared secret / HMAC key verifying `/api/v1/integrations/ado/webhook`. |
+| `ADO_WEBHOOK_SECRET` | `dos.integrations.ado.webhook.secret` | `""` *(mandatory in `prod` when live)* | Shared secret / HMAC key verifying `/api/v1/integrations/ado/webhook`. |
 | `APP_PUBLIC_BASE_URL` | `dos.app.public-base-url` | `http://localhost` | Public base URL embedded in outbound links and payloads. |
+| `SPRING_MAIL_HOST` | `spring.mail.host` | `""` | SMTP relay hostname for `EmailNotificationChannel`. |
+| `SPRING_MAIL_PORT` | `spring.mail.port` | `587` | SMTP server port. |
+| `SPRING_MAIL_USERNAME` | `spring.mail.username` | `""` | Optional SMTP authentication username. |
+| `SPRING_MAIL_PASSWORD` | `spring.mail.password` | `""` | Optional SMTP authentication password. |
 | `MAIL_FROM` | `dos.notifications.mail-from` | `noreply@dos.local` | Sender address used by `EmailNotificationChannel`. |
 | `QUEUE_LEASE_DURATION_SECONDS` | `dos.queue.lease-duration-seconds` | `60` | Worker processing lease duration on `job_queue_backup` rows. |
 | `QUEUE_HEARTBEAT_INTERVAL_SECONDS` | `dos.queue.heartbeat-interval-seconds` | `15` | Background worker lease heartbeat renewal interval. |

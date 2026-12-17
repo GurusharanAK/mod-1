@@ -43,19 +43,20 @@ All business, validation, security, and concurrency errors return a structured J
 
 | HTTP Status | `errorCode` Values | Typical Trigger |
 |---|---|---|
-| `400 Bad Request` | `VALIDATION_FAILED`, `ILLEGAL_STATE_TRANSITION`, `ATTACHMENT_LIMIT_EXCEEDED`, `INVALID_FILE_TYPE`, `MALWARE_DETECTED` | Bean validation errors (`fieldErrors`), invalid JSON/If-Match, disallowed transition, >5 files / >10 MB, invalid magic bytes, EICAR/ClamAV hit. |
+| `400 Bad Request` | `VALIDATION_FAILED`, `ILLEGAL_STATE_TRANSITION`, `ATTACHMENT_LIMIT_EXCEEDED`, `INVALID_FILE_TYPE`, `MALWARE_DETECTED`, `JIRA_CREDENTIALS_INVALID` | Bean validation errors (`fieldErrors`), invalid JSON/If-Match, disallowed transition, >5 files / >10 MB, invalid magic bytes, EICAR/ClamAV hit, or invalid Jira credentials on `/myself` verification. |
 | `401 Unauthorized` | `INVALID_CREDENTIALS`, `INVALID_TOKEN`, `TOKEN_REVOKED`, `REFRESH_TOKEN_EXPIRED`, `REFRESH_TOKEN_REUSED`, `INVALID_SIGNATURE`, `WEBHOOK_REPLAY_DETECTED` | Bad credentials, expired/revoked JWT or refresh token, refresh token reuse, invalid webhook HMAC or stale timestamp. |
 | `403 Forbidden` | `ACCESS_DENIED`, `ACCOUNT_LOCKED` | RBAC role denial, requester IDOR violation, cross-department resolver accept, CSRF failure, or 5-strike account lockout. |
 | `404 Not Found` | `TICKET_NOT_FOUND`, `ATTACHMENT_NOT_FOUND`, `DEPARTMENT_NOT_FOUND`, `USER_NOT_FOUND`, `RESOURCE_NOT_FOUND` | Unknown entity ID, business key, or unmapped path. |
 | `409 Conflict` | `CONCURRENT_MODIFICATION`, `DATA_CONFLICT` | Stale `If-Match`/`expectedVersion`, ticket already accepted by another resolver, or unique constraint violation. |
+| `412 Precondition Failed` | `JIRA_ACCOUNT_NOT_LINKED` | Resolver attempts to create/link a Jira issue (or accept a ticket when `jira.require-link-for-accept=true`) without a linked Jira account. |
 | `429 Too Many Requests` | `RATE_LIMIT_EXCEEDED` | Sliding-window auth rate limit exceeded (`Retry-After: 60`). |
 | `502 Bad Gateway` | `INTEGRATION_UNAVAILABLE` | Downstream Jira / Azure DevOps / Assignment HTTP failure. |
-| `503 Service Unavailable` | `AI_TRIAGE_FAILED` | Missing AI triage record on `/confirm` or unrecoverable AI client error. |
+| `503 Service Unavailable` | `AI_TRIAGE_FAILED`, `MALWARE_SCAN_FAILED` | Missing AI triage record on `/confirm`, unrecoverable AI client error, or malware scanner unavailable (fail-closed rejection). |
 | `500 Internal Server Error` | `INTERNAL_SERVER_ERROR` | Unhandled server or storage exception. |
 
 ---
 
-## 2. Endpoint Reference by Controller (All 18 `@RestController`s — 76 Endpoints)
+## 2. Endpoint Reference by Controller (All 19 `@RestController`s — 80 Endpoints)
 
 Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPPORT_AGENT`, `RES` = `ROLE_RESOLVER`, `ADM` = `ROLE_ADMINISTRATOR`, `ALL_AUTH` = any authenticated role (`REQ`, `AGT`, `RES`, `ADM`).
 
@@ -111,14 +112,15 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 | `GET` | `/api/v1/triage/{id}` | `AGT`, `RES`, `ADM` | Path `id: Long` (`ticketId`) | `200 OK` `TriageDetailsResponse` |
 | `POST` | `/api/v1/triage/{id}/override` | `AGT`, `ADM` | `ManualTriageOverrideRequest { departmentId, priority, category?, affectedService?, overrideReason, submissionType? }` (`TicketType`) | `200 OK` `TicketResponse` |
 | `POST` | `/api/v1/triage/{id}/confirm` | `AGT`, `ADM` | Path `id: Long` (`ticketId`) | `200 OK` `TicketResponse` |
-| `GET` | `/api/v1/triage/departments` | `AGT`, `RES`, `ADM` | — | `200 OK` `List<DepartmentResponse>` |
+| `GET` | `/api/v1/triage/departments` | `AGT`, `RES`, `ADM` | — | `200 OK` `List<DepartmentResponse { id, code, name, description, isActive, jiraProjectKey }>` |
 
 ### 2.8 `AssignmentController`
-| Method | Path | Required Roles | Headers / Request Body | Response |
+| Method | Path | Required Roles | Headers / Request Body / Params | Response |
 |---|---|---|---|---|
-| `POST` | `/api/v1/tickets/{ticketId}/accept` | `RES` (same dept / unassigned), `ADM` (any dept) | Header `If-Match?`; optional `AcceptTicketRequest { expectedVersion?, reason? }` | `200 OK` `TicketResponse` + `ETag` |
-| `POST` | `/api/v1/assignments/{ticketId}/reassign` | `AGT`, `RES`, `ADM` | `ReassignTicketRequest { targetDepartmentId?, assignedTeam?, targetUsername?, reason }` | `200 OK` `{ status: "REASSIGNED", ticketId }` |
-| `POST` | `/api/v1/assignments/{ticketId}/escalate` | `AGT`, `RES`, `ADM` | `EscalateTicketRequest { newPriority?, escalationReason }` | `200 OK` `{ status: "ESCALATED", ticketId }` |
+| `POST` | `/api/v1/tickets/{ticketId}/accept` | `RES` (same dept / unassigned), `ADM` (any dept) | Header `If-Match?`; optional `AcceptTicketRequest { expectedVersion?, reason? }` (checks `jira.require-link-for-accept`; triggers non-blocking post-commit `JiraService.notifyOwnershipAccepted`) | `200 OK` `TicketResponse` + `ETag` |
+| `POST` | `/api/v1/assignments/{ticketId}/reassign` | `AGT`, `RES`, `ADM` | Header `If-Match?`; `ReassignTicketRequest { targetDepartmentId?, assignedTeam?, targetUsername?, reason }` | `200 OK` `{ status: "REASSIGNED", ticketId }` |
+| `POST` | `/api/v1/assignments/{ticketId}/escalate` | `AGT`, `RES`, `ADM` | Header `If-Match?`; `EscalateTicketRequest { newPriority?, escalationReason }` | `200 OK` `{ status: "ESCALATED", ticketId }` |
+| `GET` | `/api/v1/assignments/assignees` | `AGT`, `RES`, `ADM` | Query: `departmentId?: Long` | `200 OK` `List<AssigneeOptionResponse>` |
 | `GET` | `/api/v1/assignments/{ticketId}/history` | `AGT`, `RES`, `ADM` | Path `ticketId: Long` | `200 OK` `List<AssignmentHistoryResponse>` |
 
 ### 2.9 `AssignmentWebhookController` (`/api/v1/integrations/assignment`)
@@ -126,13 +128,21 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 |---|---|---|---|---|
 | `POST` | `/api/v1/integrations/assignment/callback` | HMAC-SHA256 + Replay Window + Idempotency | Headers: `X-Signature` (or `X-Hub-Signature-256` / `X-Assignment-Signature` = `HMAC_SHA256(secret, timestamp + "." + rawBody)`), `X-Timestamp` (or `X-Signature-Timestamp`), `Idempotency-Key` (or `X-Idempotency-Key`); Body: `AssignmentCallbackRequest { ticketNumber, assignedTeam, assignedUsername?, assignmentNotes?, assignedAt? }` | `200 OK` `{ status: "ACKNOWLEDGED", ticketNumber }` |
 
-### 2.10 `JiraIntegrationController` & `JiraWebhookController` (`/api/v1/integrations/jira`)
+### 2.10 `JiraIntegrationController`, `UserJiraConnectionController` & `JiraWebhookController` (`/api/v1/integrations/jira`)
 | Method | Path | Access / Security | Request Body / Headers | Response |
 |---|---|---|---|---|
-| `POST` | `/api/v1/integrations/jira/{ticketId}/create` | `AGT`, `RES`, `ADM` | `CreateJiraIssueRequest { projectKey, issueType, summary }` | `200 OK` `JiraIssueResponse { externalId, externalKey, externalUrl, status }` |
-| `POST` | `/api/v1/integrations/jira/{ticketId}/link` | `AGT`, `RES`, `ADM` | `LinkJiraIssueRequest { externalKey, externalUrl? }` | `200 OK` `JiraIssueResponse` |
+| `GET` | `/api/v1/integrations/jira/connection/me` | `ALL_AUTH` (`isAuthenticated()`) | — | `200 OK` `JiraConnectionStatusResponse { connected, jiraSiteUrl, jiraEmail, jiraAccountId, connectedAt }` |
+| `PUT` | `/api/v1/integrations/jira/connection/me` | `ALL_AUTH` (`isAuthenticated()`) | `ConnectJiraAccountRequest { jiraSiteUrl?, jiraEmail, apiToken }` (verifies `/rest/api/2/myself` outside TX, encrypts token via AES-256-GCM; `400 JIRA_CREDENTIALS_INVALID` on invalid creds) | `200 OK` `JiraConnectionStatusResponse` |
+| `DELETE` | `/api/v1/integrations/jira/connection/me` | `ALL_AUTH` (`isAuthenticated()`) | — | `204 No Content` |
+| `POST` | `/api/v1/integrations/jira/{ticketId}/create` | `AGT`, `RES`, `ADM` | `CreateJiraIssueRequest { projectKey, issueType, summary }` (`RES` requires linked Jira account or `412 JIRA_ACCOUNT_NOT_LINKED`) | `200 OK` `JiraIssueResponse { externalId, externalKey, externalUrl, status }` |
+| `POST` | `/api/v1/integrations/jira/{ticketId}/link` | `AGT`, `RES`, `ADM` | `LinkJiraIssueRequest { externalKey, externalUrl? }` (`RES` requires linked Jira account or `412 JIRA_ACCOUNT_NOT_LINKED`) | `200 OK` `JiraIssueResponse` |
 | `POST` | `/api/v1/integrations/jira/{ticketId}/sync` | `AGT`, `RES`, `ADM` | Path `ticketId: Long` | `204 No Content` |
-| `POST` | `/api/v1/integrations/jira/webhook` | Shared Secret / HMAC (`X-Webhook-Secret` or `X-Hub-Signature-256`) | Optional `Idempotency-Key`; JSON body supporting native Jira Cloud nested payloads (`issue.key`, `issue.fields.status.name`, `changelog.items[field=="status"].toString`, `issue.fields.updated`) and flat payloads (`issueKey`, `status`, `timestamp`/`updatedAt`); returns `400 VALIDATION_FAILED` if key or status is missing | `200 OK` `{ status: "processed", applied: true\|false, ticketNumber }` \| `{ status: "duplicate_ignored" }` (`404 RESOURCE_NOT_FOUND` if unlinked) |
+| `POST` | `/api/v1/integrations/jira/webhook` | Shared Secret / HMAC (`X-Webhook-Secret`, `X-Hub-Signature-256`, or `X-Hub-Signature`) | Optional `Idempotency-Key` (deterministic SHA-256 fallback key stored in `processed_webhook_events`); JSON body supporting native Jira Cloud nested payloads (`issue.key`, `issue.fields.status.name`, `changelog.items[field=="status"].toString`, `issue.fields.updated`) and flat payloads (`issueKey`, `status`, `timestamp`/`updatedAt`); returns `400 VALIDATION_FAILED` if key or status is missing | `200 OK` `{ status: "processed", applied: true\|false, ticketNumber }` \| `{ status: "duplicate_ignored" }` (`404 RESOURCE_NOT_FOUND` if unlinked) |
+
+**Automated Post-Commit Jira Routing & Ownership Flow:**
+- `TriageService` (auto-triage and `overrideTriage`) schedules `JiraService.notifyDepartmentOnTicketRouted(ticketId)` via `TransactionSynchronization.afterCommit()` when `jira.auto-notify-on-department-route=true`: using the **shared service account** (`JIRA_USERNAME` + `JIRA_AUTH_TOKEN`), it auto-creates a Jira issue if no `JIRA` link exists yet (targeting `department.jiraProjectKey` or fallback `jira.default-project-key`, auditing `JIRA_ISSUE_AUTO_CREATED`) and posts a `[~accountid:...]` mention comment for all linked `ROLE_RESOLVER` members in the assigned department.
+- `AssignmentService.acceptTicket` schedules non-blocking post-commit `JiraService.notifyOwnershipAccepted(ticketId, actorId)` to comment with the accepting resolver's `[~accountid:...]` mention on an existing linked Jira issue.
+- Outbound failures never roll back ticket transitions or triage; failures are logged and queued in `failed_integrations` for exponential retry.
 
 ### 2.11 `AdoIntegrationController` & `AdoWebhookController` (`/api/v1/integrations/ado`)
 | Method | Path | Access / Security | Request Body / Headers | Response |
@@ -153,7 +163,7 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 |---|---|---|---|
 | `GET` | `/api/v1/admin/configs` | — | `200 OK` `List<SystemConfigResponse>` |
 | `PUT` | `/api/v1/admin/configs/{key}` | `UpdateConfigRequest { configValue, reason }` | `200 OK` `SystemConfigResponse` |
-| `GET` | `/api/v1/admin/departments` | — | `200 OK` `List<DepartmentResponse>` |
+| `GET` | `/api/v1/admin/departments` | — | `200 OK` `List<DepartmentResponse { id, code, name, description, isActive, jiraProjectKey }>` |
 | `POST` | `/api/v1/admin/departments` | `CreateDepartmentRequest { code, name, description? }` | `201 Created` `DepartmentResponse` |
 | `PUT` | `/api/v1/admin/departments/{id}` | `UpdateDepartmentRequest { name?, description?, isActive? }` | `200 OK` `DepartmentResponse` |
 | `GET` | `/api/v1/admin/routing-rules` | — | `200 OK` `List<RoutingRuleResponse>` |
@@ -180,7 +190,7 @@ Role abbreviations in tables below: `REQ` = `ROLE_REQUESTER`, `AGT` = `ROLE_SUPP
 ### 2.14 `AdminUserController` (`/api/v1/admin/users`)
 | Method | Path | Required Roles | Request Body / Params | Response |
 |---|---|---|---|---|
-| `GET` | `/api/v1/admin/users` | `ADM` | Query: `keyword?` | `200 OK` `List<AdminMemberResponse { id, username, fullName, email, employeeId, department, roles, active, locked, createdAt }>` |
+| `GET` | `/api/v1/admin/users` | `ADM` | Query: `keyword?` | `200 OK` `List<AdminMemberResponse { id, username, fullName, email, employeeId, department, roles, active, locked, createdAt, jiraConnected, jiraEmail }>` |
 | `POST` | `/api/v1/admin/users` | `ADM` | `CreateMemberRequest { name, email, roles, department? }` | `201 Created` `CreateMemberResponse { member: AdminMemberResponse, temporaryPassword }` (`409 DATA_CONFLICT` on duplicate email) |
 | `PUT` | `/api/v1/admin/users/{userId}/roles` | `ADM` | Path `userId: Long`; `UpdateMemberRolesRequest { roles }` | `200 OK` `AdminMemberResponse` (enforces self-lockout guard + immediately revokes user's active sessions) |
 | `POST` | `/api/v1/admin/users/{userId}/revoke-tokens` | `ADM` | Path `userId: Long` | `204 No Content` (revokes all refresh tokens & advances user watermark in DB + Redis) |
