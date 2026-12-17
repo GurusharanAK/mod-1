@@ -129,7 +129,7 @@ services:
 
   frontend:
     build:
-      context: ./frontend
+      context: ./support-frontend
       dockerfile: Dockerfile
     container_name: dos-frontend
     restart: on-failure
