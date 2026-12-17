@@ -46,9 +46,10 @@ export const Header: React.FC<HeaderProps> = ({
   const [jiraError, setJiraError] = useState<string | null>(null);
   const [jiraSuccess, setJiraSuccess] = useState<string | null>(null);
 
+  const activeJiraStatus = currentUser ? jiraStatus : null;
+
   useEffect(() => {
     if (!currentUser || typeof api.getMyJiraConnection !== 'function') {
-      setJiraStatus(null);
       return;
     }
     let active = true;
@@ -67,8 +68,8 @@ export const Header: React.FC<HeaderProps> = ({
   const openJiraModal = () => {
     setJiraError(null);
     setJiraSuccess(null);
-    setJiraSiteUrl(jiraStatus?.jiraSiteUrl || '');
-    setJiraEmail(jiraStatus?.jiraEmail || currentUser?.email || '');
+    setJiraSiteUrl(activeJiraStatus?.jiraSiteUrl || '');
+    setJiraEmail(activeJiraStatus?.jiraEmail || currentUser?.email || '');
     setJiraApiToken('');
     setIsUpdatingJiraToken(false);
     setIsJiraModalOpen(true);
@@ -232,7 +233,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <Link2 size={15} aria-hidden="true" />
             <span>Jira Account</span>
-            {jiraStatus?.connected && (
+            {activeJiraStatus?.connected && (
               <span
                 aria-label="Jira Connected"
                 style={{
@@ -373,13 +374,13 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
 
-          {jiraStatus?.connected && !isUpdatingJiraToken ? (
+          {activeJiraStatus?.connected && !isUpdatingJiraToken ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-750)' }}>
               <div className="card" style={{ padding: 'var(--space-750)', display: 'flex', flexDirection: 'column', gap: 'var(--space-300)', fontSize: 'var(--fs-850)' }}>
                 <div><strong>Status:</strong> <span className="badge badge-success">Connected</span></div>
-                <div><strong>Jira Email:</strong> {jiraStatus.jiraEmail}</div>
-                {jiraStatus.jiraSiteUrl && <div><strong>Site URL:</strong> {jiraStatus.jiraSiteUrl}</div>}
-                {jiraStatus.jiraAccountId && <div><strong>Account ID:</strong> <code>{jiraStatus.jiraAccountId}</code></div>}
+                <div><strong>Jira Email:</strong> {activeJiraStatus.jiraEmail}</div>
+                {activeJiraStatus.jiraSiteUrl && <div><strong>Site URL:</strong> {activeJiraStatus.jiraSiteUrl}</div>}
+                {activeJiraStatus.jiraAccountId && <div><strong>Account ID:</strong> <code>{activeJiraStatus.jiraAccountId}</code></div>}
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
                 <button type="button" onClick={closeJiraModal} className="btn btn-secondary">Close</button>

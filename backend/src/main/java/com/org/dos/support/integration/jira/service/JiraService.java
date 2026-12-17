@@ -32,6 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -359,6 +360,24 @@ public class JiraService {
         String issueKey = prep.existingExternalKey();
         boolean isReroute = issueKey != null && !issueKey.isBlank();
 
+        String deadlineText = prep.ticket().getResolutionDeadline() != null
+                ? prep.ticket().getResolutionDeadline().toString()
+                : "TBD";
+        String priorityText = prep.ticket().getPriority() != null
+                ? prep.ticket().getPriority().name()
+                : "UNSET";
+        String actionText = isReroute ? "re-routed to department" : "routed to department";
+        String message = String.format(
+                "DOS ticket %s (%s) [Priority: %s] %s %s (%s). SLA Resolution Deadline: %s.",
+                prep.ticket().getTicketNumber(),
+                prep.ticket().getTitle(),
+                priorityText,
+                actionText,
+                prep.departmentName(),
+                prep.departmentCode(),
+                deadlineText
+        );
+
         if (!isReroute) {
             CreateJiraIssueRequest createReq = new CreateJiraIssueRequest(
                     prep.projectKey(), "Bug", prep.ticket().getTitle());
@@ -410,6 +429,16 @@ public class JiraService {
                 log.warn("Auto Jira issue creation failed for ticket [{}] (recorded for retry): {}",
                         prep.ticket().getTicketNumber(), ex.getMessage());
                 final String errMsg = ex.getMessage();
+                Map<String, Object> retryPayload = new LinkedHashMap<>();
+                retryPayload.put("projectKey", prep.projectKey());
+                retryPayload.put("issueType", "Bug");
+                retryPayload.put("summary", prep.ticket().getTitle() != null ? prep.ticket().getTitle() : "");
+                retryPayload.put("department", prep.departmentCode());
+                if (prep.assignedResolverAccountId() != null && !prep.assignedResolverAccountId().isBlank()) {
+                    retryPayload.put("assignedResolverAccountId", prep.assignedResolverAccountId());
+                }
+                retryPayload.put("resolverAccountIds", prep.resolverAccountIds());
+                retryPayload.put("message", message);
                 runInNewTx(() -> {
                     if (retryService != null) {
                         Ticket managedTicket = ticketRepository.findById(ticketId).orElse(prep.ticket());
@@ -417,12 +446,7 @@ public class JiraService {
                                 managedTicket,
                                 "JIRA",
                                 "AUTO_CREATE_AND_NOTIFY",
-                                serializePayload(Map.of(
-                                        "projectKey", prep.projectKey(),
-                                        "issueType", "Bug",
-                                        "summary", prep.ticket().getTitle() != null ? prep.ticket().getTitle() : "",
-                                        "department", prep.departmentCode()
-                                )),
+                                serializePayload(retryPayload),
                                 errMsg
                         );
                     }
@@ -432,24 +456,6 @@ public class JiraService {
             }
         }
 
-        String deadlineText = prep.ticket().getResolutionDeadline() != null
-                ? prep.ticket().getResolutionDeadline().toString()
-                : "TBD";
-        String priorityText = prep.ticket().getPriority() != null
-                ? prep.ticket().getPriority().name()
-                : "UNSET";
-        String actionText = isReroute ? "re-routed to department" : "routed to department";
-        String message = String.format(
-                "DOS ticket %s (%s) [Priority: %s] %s %s (%s). SLA Resolution Deadline: %s.",
-                prep.ticket().getTicketNumber(),
-                prep.ticket().getTitle(),
-                priorityText,
-                actionText,
-                prep.departmentName(),
-                prep.departmentCode(),
-                deadlineText
-        );
-
         try {
             jiraClient.postDepartmentTicketNotification(issueKey, prep.resolverAccountIds(), message);
         } catch (Exception ex) {
@@ -457,6 +463,11 @@ public class JiraService {
                     prep.ticket().getTicketNumber(), issueKey, ex.getMessage());
             final String errMsg = ex.getMessage();
             final String finalIssueKey = issueKey;
+            Map<String, Object> notifyPayload = new LinkedHashMap<>();
+            notifyPayload.put("externalKey", finalIssueKey);
+            notifyPayload.put("department", prep.departmentCode());
+            notifyPayload.put("resolverAccountIds", prep.resolverAccountIds());
+            notifyPayload.put("message", message);
             runInNewTx(() -> {
                 if (retryService != null) {
                     Ticket managedTicket = ticketRepository.findById(ticketId).orElse(prep.ticket());
@@ -464,11 +475,7 @@ public class JiraService {
                             managedTicket,
                             "JIRA",
                             "DEPARTMENT_NOTIFY",
-                            serializePayload(Map.of(
-                                    "externalKey", finalIssueKey,
-                                    "department", prep.departmentCode(),
-                                    "message", message
-                            )),
+                            serializePayload(notifyPayload),
                             errMsg
                     );
                 }
@@ -529,7 +536,10 @@ public class JiraService {
                             t,
                             "JIRA",
                             "OWNERSHIP_NOTIFY",
-                            serializePayload(Map.of("externalKey", prep.externalKey(), "message", body)),
+                            serializePayload(Map.of(
+                                    "externalKey", prep.externalKey(),
+                                    "resolverAccountIds", List.of(prep.accountId()),
+                                    "message", body)),
                             errMsg
                     ));
                 }

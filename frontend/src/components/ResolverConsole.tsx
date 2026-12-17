@@ -415,7 +415,8 @@ export const ResolverConsole: React.FC = () => {
       {jiraConnectionLoaded && !jiraConnection?.connected && (
         <div
           className="notice notice-warning"
-          role="status"
+          role="region"
+          aria-label="Jira account setup"
           style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)', marginBottom: 'var(--space-1000)' }}
         >
           <span>Link your Jira account to create or sync Jira issues.</span>

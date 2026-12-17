@@ -131,6 +131,9 @@ public class AdminConfigService {
         }
 
         Department dept = new Department(request.code(), request.name(), request.description());
+        if (request.jiraProjectKey() != null && !request.jiraProjectKey().isBlank()) {
+            dept.setJiraProjectKey(request.jiraProjectKey().trim());
+        }
         dept = departmentRepository.save(dept);
 
         evictCache("dos:departments:all");
@@ -161,6 +164,9 @@ public class AdminConfigService {
         }
         if (request.isActive() != null) {
             dept.setActive(request.isActive());
+        }
+        if (request.jiraProjectKey() != null) {
+            dept.setJiraProjectKey(request.jiraProjectKey().isBlank() ? null : request.jiraProjectKey().trim());
         }
         dept = departmentRepository.save(dept);
         evictCache("dos:departments:all");

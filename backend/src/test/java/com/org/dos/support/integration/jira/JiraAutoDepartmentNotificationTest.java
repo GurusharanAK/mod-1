@@ -21,6 +21,7 @@ import com.org.dos.support.integration.model.FailedIntegration;
 import com.org.dos.support.integration.model.IntegrationLink;
 import com.org.dos.support.integration.repository.FailedIntegrationRepository;
 import com.org.dos.support.integration.repository.IntegrationLinkRepository;
+import com.org.dos.support.integration.retry.service.IntegrationRetryService;
 import com.org.dos.support.ticket.model.Ticket;
 import com.org.dos.support.ticket.model.TicketPriority;
 import com.org.dos.support.ticket.model.TicketStatus;
@@ -71,6 +72,7 @@ class JiraAutoDepartmentNotificationTest {
     @Autowired private UserJiraConnectionRepository connectionRepository;
     @Autowired private IntegrationLinkRepository linkRepository;
     @Autowired private FailedIntegrationRepository failedRepository;
+    @Autowired private IntegrationRetryService retryService;
     @Autowired private AuditLogRepository auditLogRepository;
     @Autowired private SystemConfigurationRepository configRepository;
     @Autowired private DynamicConfigService dynamicConfigService;
@@ -108,6 +110,7 @@ class JiraAutoDepartmentNotificationTest {
                 "svc-secret-token"
         );
         ReflectionTestUtils.setField(jiraService, "jiraClient", liveClient);
+        ReflectionTestUtils.setField(retryService, "jiraClient", liveClient);
 
         setConfig("jira.auto-notify-on-department-route", "true", "BOOLEAN");
         setConfig("jira.default-project-key", "SUP", "STRING");
@@ -138,6 +141,7 @@ class JiraAutoDepartmentNotificationTest {
     @AfterEach
     void tearDown() {
         ReflectionTestUtils.setField(jiraService, "jiraClient", originalJiraClient);
+        ReflectionTestUtils.setField(retryService, "jiraClient", originalJiraClient);
     }
 
     @Test
@@ -343,6 +347,101 @@ class JiraAutoDepartmentNotificationTest {
 
         wireMockServer.verify(0, postRequestedFor(urlMatching("/rest/api/2/.*")));
         assertTrue(linkRepository.findByTicketIdAndSystemType(ticket.getId(), "JIRA").isEmpty());
+    }
+
+    @Test
+    @DisplayName("Retrying DEPARTMENT_NOTIFY posts mention comment without duplicating Jira issue, and retrying AUTO_CREATE_AND_NOTIFY creates + mentions")
+    void shouldRetryDepartmentNotifyWithoutDuplicateIssueAndAutoCreateNotifyWithMentions() {
+        // 1. Existing Jira issue created, but comment post returns 503 -> records DEPARTMENT_NOTIFY
+        wireMockServer.stubFor(post(urlEqualTo("/rest/api/2/issue"))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"id\":\"77001\",\"key\":\"ENGJ-701\"}")));
+        wireMockServer.stubFor(post(urlEqualTo("/rest/api/2/issue/ENGJ-701/comment"))
+                .willReturn(aResponse().withStatus(503).withBody("Comment endpoint busy")));
+
+        String tNum1 = "DOS-JA-" + UUID.randomUUID().toString().substring(0, 8);
+        Ticket t1 = new Ticket(
+                tNum1, "API gateway NPE", "Unhandled exception in backend API",
+                TicketType.BUG, requester, requester.getEmployeeId(), requester.getFullName(),
+                requester.getEmail(), "ENG_CORE", "HQ", null);
+        t1.setStatus(TicketStatus.ASSIGNMENT_PENDING);
+        t1.setDepartmentId(engDept.getId());
+        t1.setAssignedTeam(engDept.getName());
+        t1.setPriority(TicketPriority.P2);
+        t1 = ticketRepository.save(t1);
+
+        jiraService.notifyDepartmentOnTicketRouted(t1.getId());
+
+        final Long tid1 = t1.getId();
+        FailedIntegration deptNotifyFailure = failedRepository.findAll().stream()
+                .filter(f -> f.getTicket() != null && tid1.equals(f.getTicket().getId())
+                        && "JIRA".equals(f.getSystemType())
+                        && "DEPARTMENT_NOTIFY".equals(f.getOperation()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Expected DEPARTMENT_NOTIFY failure"));
+
+        // Swap stub to 201 and reset request count; retry must NOT call POST /issue again
+        wireMockServer.resetRequests();
+        wireMockServer.stubFor(post(urlEqualTo("/rest/api/2/issue/ENGJ-701/comment"))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"id\":\"c-701\"}")));
+
+        retryService.manualRetry(deptNotifyFailure.getId(), agent);
+
+        wireMockServer.verify(0, postRequestedFor(urlEqualTo("/rest/api/2/issue")));
+        wireMockServer.verify(1, postRequestedFor(urlEqualTo("/rest/api/2/issue/ENGJ-701/comment"))
+                .withRequestBody(containing("[~accountid:acc-eng-101]"))
+                .withRequestBody(containing("[~accountid:acc-eng-102]")));
+        assertTrue(failedRepository.findById(deptNotifyFailure.getId()).orElseThrow().isResolved());
+
+        // 2. Retry AUTO_CREATE_AND_NOTIFY -> creates ENGJ-702, saves IntegrationLink, and posts mentions
+        wireMockServer.resetRequests();
+        wireMockServer.stubFor(post(urlEqualTo("/rest/api/2/issue"))
+                .willReturn(aResponse().withStatus(503).withBody("Jira create offline")));
+
+        String tNum2 = "DOS-JA-" + UUID.randomUUID().toString().substring(0, 8);
+        Ticket t2 = new Ticket(
+                tNum2, "Microservice crash", "API NullPointerException on checkout",
+                TicketType.BUG, requester, requester.getEmployeeId(), requester.getFullName(),
+                requester.getEmail(), "ENG_CORE", "HQ", null);
+        t2.setStatus(TicketStatus.ASSIGNMENT_PENDING);
+        t2.setDepartmentId(engDept.getId());
+        t2.setAssignedTeam(engDept.getName());
+        t2.setPriority(TicketPriority.P2);
+        t2 = ticketRepository.save(t2);
+
+        jiraService.notifyDepartmentOnTicketRouted(t2.getId());
+
+        final Long tid2 = t2.getId();
+        FailedIntegration autoCreateFailure = failedRepository.findAll().stream()
+                .filter(f -> f.getTicket() != null && tid2.equals(f.getTicket().getId())
+                        && "JIRA".equals(f.getSystemType())
+                        && "AUTO_CREATE_AND_NOTIFY".equals(f.getOperation()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Expected AUTO_CREATE_AND_NOTIFY failure"));
+
+        wireMockServer.resetRequests();
+        wireMockServer.stubFor(post(urlEqualTo("/rest/api/2/issue"))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"id\":\"77002\",\"key\":\"ENGJ-702\"}")));
+        wireMockServer.stubFor(post(urlEqualTo("/rest/api/2/issue/ENGJ-702/comment"))
+                .willReturn(aResponse().withStatus(201)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"id\":\"c-702\"}")));
+
+        retryService.manualRetry(autoCreateFailure.getId(), agent);
+
+        wireMockServer.verify(1, postRequestedFor(urlEqualTo("/rest/api/2/issue"))
+                .withRequestBody(matchingJsonPath("$.fields.project.key", equalTo("ENGJ"))));
+        wireMockServer.verify(1, postRequestedFor(urlEqualTo("/rest/api/2/issue/ENGJ-702/comment"))
+                .withRequestBody(containing("[~accountid:acc-eng-101]"))
+                .withRequestBody(containing("[~accountid:acc-eng-102]")));
+        assertEquals("ENGJ-702", linkRepository.findByTicketIdAndSystemType(tid2, "JIRA")
+                .orElseThrow().getExternalKey());
+        assertTrue(failedRepository.findById(autoCreateFailure.getId()).orElseThrow().isResolved());
     }
 
     private User ensureUser(String username, String empId, String deptCode, Set<Role> roles) {

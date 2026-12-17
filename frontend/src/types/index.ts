@@ -184,6 +184,7 @@ export interface Department {
   name: string;
   description: string;
   isActive: boolean;
+  jiraProjectKey?: string | null;
 }
 
 export interface SlaPolicy {

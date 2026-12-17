@@ -38,6 +38,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -244,6 +245,44 @@ public class IntegrationRetryService {
                     return null;
                 }
                 JsonNode node = parsePayload(prep.payloadJson());
+                if ("DEPARTMENT_NOTIFY".equals(prep.operation()) || "OWNERSHIP_NOTIFY".equals(prep.operation())) {
+                    String externalKey = node.path("externalKey").asText("");
+                    if (externalKey.isBlank() && prep.existingLink() != null) {
+                        externalKey = prep.existingLink().getExternalKey();
+                    }
+                    if (externalKey == null || externalKey.isBlank()) {
+                        throw new IllegalStateException("No JIRA issue key available for retry of " + prep.operation());
+                    }
+                    List<String> accountIds = extractStringList(node.get("resolverAccountIds"));
+                    String message = node.path("message").asText("");
+                    jiraClient.postDepartmentTicketNotification(externalKey, accountIds, message);
+                    return null;
+                }
+                if ("AUTO_CREATE_AND_NOTIFY".equals(prep.operation())) {
+                    List<String> accountIds = extractStringList(node.get("resolverAccountIds"));
+                    String message = node.path("message").asText("");
+                    if (prep.existingLink() != null && prep.existingLink().getExternalKey() != null
+                            && !prep.existingLink().getExternalKey().isBlank()) {
+                        jiraClient.postDepartmentTicketNotification(
+                                prep.existingLink().getExternalKey(), accountIds, message);
+                        return null;
+                    }
+                    String assignedResolverAccountId = node.path("assignedResolverAccountId").asText("");
+                    CreateJiraIssueRequest req = new CreateJiraIssueRequest(
+                            node.path("projectKey").asText("SUP"),
+                            node.path("issueType").asText("Bug"),
+                            node.path("summary").asText(ticket.getTitle()));
+                    JiraIssueResponse created = jiraClient.createIssue(
+                            ticket,
+                            req,
+                            idempotencyKey,
+                            null,
+                            assignedResolverAccountId.isBlank() ? null : assignedResolverAccountId);
+                    if (created != null && created.externalKey() != null && !created.externalKey().isBlank()) {
+                        jiraClient.postDepartmentTicketNotification(created.externalKey(), accountIds, message);
+                    }
+                    return created;
+                }
                 CreateJiraIssueRequest req = new CreateJiraIssueRequest(
                         node.path("projectKey").asText("DOS"),
                         node.path("issueType").asText("Bug"),
@@ -344,6 +383,21 @@ public class IntegrationRetryService {
             item.getTicket().getTicketNumber();
         }
         return item;
+    }
+
+    private List<String> extractStringList(JsonNode arrayNode) {
+        List<String> items = new ArrayList<>();
+        if (arrayNode != null && arrayNode.isArray()) {
+            for (JsonNode elem : arrayNode) {
+                if (elem != null && !elem.isNull()) {
+                    String val = elem.asText("");
+                    if (!val.isBlank()) {
+                        items.add(val.trim());
+                    }
+                }
+            }
+        }
+        return items;
     }
 
     private <T> T runInNewTx(java.util.function.Supplier<T> action) {
