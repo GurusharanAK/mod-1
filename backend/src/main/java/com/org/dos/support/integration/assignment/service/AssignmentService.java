@@ -1,6 +1,7 @@
 package com.org.dos.support.integration.assignment.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.org.dos.support.admin.service.DynamicConfigService;
 import com.org.dos.support.audit.service.AuditService;
 import com.org.dos.support.auth.model.Role;
 import com.org.dos.support.auth.model.User;
@@ -15,6 +16,7 @@ import com.org.dos.support.integration.assignment.dto.AssignmentCallbackRequest;
 import com.org.dos.support.integration.assignment.dto.AssignmentHistoryResponse;
 import com.org.dos.support.integration.assignment.dto.EscalateTicketRequest;
 import com.org.dos.support.integration.assignment.dto.ReassignTicketRequest;
+import com.org.dos.support.integration.jira.repository.UserJiraConnectionRepository;
 import com.org.dos.support.integration.model.ProcessedWebhookEvent;
 import com.org.dos.support.integration.model.TicketAssignmentHistory;
 import com.org.dos.support.integration.repository.ProcessedWebhookEventRepository;
@@ -96,6 +98,12 @@ public class AssignmentService {
 
     @Autowired(required = false)
     private PlatformTransactionManager transactionManager;
+
+    @Autowired(required = false)
+    private DynamicConfigService dynamicConfigService;
+
+    @Autowired(required = false)
+    private UserJiraConnectionRepository userJiraConnectionRepository;
 
     @Value("${dos.integrations.assignment.mock-enabled:true}")
     private boolean mockEnabled = true;
@@ -467,6 +475,24 @@ public class AssignmentService {
             UserPrincipal currentUser) {
         Ticket ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.TICKET_NOT_FOUND, "Ticket not found: " + ticketId));
+
+        if (currentUser != null
+                && dynamicConfigService != null
+                && dynamicConfigService.getBoolean("jira.require-link-for-accept", false)
+                && userJiraConnectionRepository != null
+                && !userJiraConnectionRepository.existsByUserId(currentUser.getId())) {
+            throw new BusinessException(ErrorCode.JIRA_ACCOUNT_NOT_LINKED,
+                    "Link your Jira account in your profile before accepting tickets.");
+        }
+
+        if (currentUser != null
+                && dynamicConfigService != null
+                && dynamicConfigService.getBoolean("jira.require-link-for-accept", false)
+                && userJiraConnectionRepository != null
+                && !userJiraConnectionRepository.existsByUserId(currentUser.getId())) {
+            throw new BusinessException(ErrorCode.JIRA_ACCOUNT_NOT_LINKED,
+                    "Link your Jira account in your profile before accepting tickets.");
+        }
 
         // 1. Optimistic Concurrency Check (NFR-14)
         Integer headerVersion = parseIfMatchVersion(ifMatchHeader);

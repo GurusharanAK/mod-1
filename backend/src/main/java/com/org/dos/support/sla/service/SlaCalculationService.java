@@ -69,6 +69,9 @@ public class SlaCalculationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.org.dos.support.common.metrics.SupportMetricsService metricsService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.org.dos.support.integration.jira.service.JiraService jiraService;
+
     public SlaCalculationService(
             TicketRepository ticketRepository,
             SlaPolicyRepository slaPolicyRepository,
@@ -446,6 +449,18 @@ public class SlaCalculationService {
                     "[" + notifEvent + "] " + ticket.getTicketNumber() + " (" + targetType + ")",
                     action + " for ticket " + ticket.getTicketNumber()
             );
+        }
+        if (jiraService != null) {
+            try {
+                String notifEvent = "BREACH".equals(eventType) ? "SLA_BREACH" : "SLA_WARNING";
+                jiraService.postDeadlineNotification(
+                        ticket,
+                        "[" + notifEvent + "] " + action + " for ticket " + ticket.getTicketNumber()
+                                + " (" + targetType + ")");
+            } catch (Exception ex) {
+                log.warn("Failed to post Jira SLA deadline notification for [{}]: {}",
+                        ticket.getTicketNumber(), ex.getMessage());
+            }
         }
         if (metricsService != null) {
             String prio = ticket.getPriority() != null ? ticket.getPriority().name() : "UNKNOWN";

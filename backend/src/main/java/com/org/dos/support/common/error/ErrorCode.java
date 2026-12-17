@@ -36,6 +36,8 @@ public enum ErrorCode {
     AI_TRIAGE_FAILED(HttpStatus.SERVICE_UNAVAILABLE, "AI triage analysis failed"),
     DEPARTMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "Target resolver department not found"),
     INTEGRATION_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "External engineering service temporarily unreachable"),
+    JIRA_ACCOUNT_NOT_LINKED(HttpStatus.PRECONDITION_FAILED, "Jira account is not linked. Please link your Jira account first."),
+    JIRA_CREDENTIALS_INVALID(HttpStatus.BAD_REQUEST, "Invalid Jira email or API token"),
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "User not found"),
     RESOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "Requested resource not found"),
 

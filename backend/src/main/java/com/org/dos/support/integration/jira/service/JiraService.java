@@ -2,12 +2,14 @@ package com.org.dos.support.integration.jira.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.org.dos.support.audit.service.AuditService;
+import com.org.dos.support.auth.model.Role;
 import com.org.dos.support.auth.model.User;
 import com.org.dos.support.common.error.BusinessException;
 import com.org.dos.support.common.error.ErrorCode;
 import com.org.dos.support.integration.jira.client.JiraClient;
 import com.org.dos.support.integration.jira.dto.CreateJiraIssueRequest;
 import com.org.dos.support.integration.jira.dto.JiraIssueResponse;
+import com.org.dos.support.integration.jira.dto.ResolvedJiraCredentials;
 import com.org.dos.support.integration.model.IntegrationLink;
 import com.org.dos.support.integration.repository.IntegrationLinkRepository;
 import com.org.dos.support.integration.retry.service.IntegrationRetryService;
@@ -45,6 +47,9 @@ public class JiraService {
 
     @Autowired(required = false)
     private PlatformTransactionManager transactionManager;
+
+    @Autowired(required = false)
+    private UserJiraConnectionService userJiraConnectionService;
 
     public JiraService(
             TicketRepository ticketRepository,
@@ -89,11 +94,28 @@ public class JiraService {
                 IntegrationLink link = existing.get();
                 return new JiraCreatePrep(null,
                         new JiraIssueResponse(link.getExternalId(), link.getExternalKey(), link.getExternalUrl(), link.getSyncStatus()),
-                        null);
+                        null, null, null);
+            }
+
+            ResolvedJiraCredentials userCreds = null;
+            if (userJiraConnectionService != null && actor != null) {
+                userCreds = userJiraConnectionService.getDecryptedCredentials(actor.getId()).orElse(null);
+                boolean isResolverOnly = actor.getRoles().contains(Role.ROLE_RESOLVER)
+                        && !actor.getRoles().contains(Role.ROLE_ADMINISTRATOR);
+                if (isResolverOnly && userCreds == null) {
+                    throw new BusinessException(ErrorCode.JIRA_ACCOUNT_NOT_LINKED,
+                            "Link your Jira account in your profile before creating or linking Jira issues.");
+                }
+            }
+
+            String assigneeAccountId = null;
+            if (userJiraConnectionService != null && ticket.getAssignedUser() != null) {
+                assigneeAccountId = userJiraConnectionService.getJiraAccountId(ticket.getAssignedUser().getId())
+                        .orElse(null);
             }
 
             materializeTicketForClient(ticket);
-            return new JiraCreatePrep(ticket, null, "JIRA-" + ticket.getTicketNumber());
+            return new JiraCreatePrep(ticket, null, "JIRA-" + ticket.getTicketNumber(), userCreds, assigneeAccountId);
         });
 
         if (prep.existingResponse() != null) {
@@ -103,7 +125,8 @@ public class JiraService {
         JiraIssueResponse response = null;
         Exception dispatchError = null;
         try {
-            response = jiraClient.createIssue(prep.ticket(), request, prep.idempotencyKey());
+            response = jiraClient.createIssue(
+                    prep.ticket(), request, prep.idempotencyKey(), prep.userCreds(), prep.assigneeAccountId());
         } catch (Exception ex) {
             dispatchError = ex;
         }
@@ -216,6 +239,21 @@ public class JiraService {
         });
     }
 
+    public void postDeadlineNotification(Ticket ticket, String message) {
+        if (ticket == null || ticket.getId() == null) {
+            return;
+        }
+        Optional<IntegrationLink> linkOpt = linkRepository.findByTicketIdAndSystemType(ticket.getId(), "JIRA");
+        if (linkOpt.isEmpty()) {
+            return;
+        }
+        String assigneeAccountId = null;
+        if (userJiraConnectionService != null && ticket.getAssignedUser() != null) {
+            assigneeAccountId = userJiraConnectionService.getJiraAccountId(ticket.getAssignedUser().getId()).orElse(null);
+        }
+        jiraClient.postDeadlineNotification(linkOpt.get().getExternalKey(), assigneeAccountId, message);
+    }
+
     private <T> T runInRequiredTx(Supplier<T> action) {
         if (transactionManager == null) {
             return action.get();
@@ -236,7 +274,12 @@ public class JiraService {
         ticket.getAssignedTeam();
     }
 
-    private record JiraCreatePrep(Ticket ticket, JiraIssueResponse existingResponse, String idempotencyKey) {}
+    private record JiraCreatePrep(
+            Ticket ticket,
+            JiraIssueResponse existingResponse,
+            String idempotencyKey,
+            ResolvedJiraCredentials userCreds,
+            String assigneeAccountId) {}
 
     private record JiraSyncPrep(Ticket ticket, IntegrationLink link) {}
 

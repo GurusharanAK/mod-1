@@ -217,6 +217,7 @@ class LoginRateLimitAndCsrfTest {
             "dos.integrations.assignment.webhook.secret=prod-assignment-secret-2026",
             "dos.integrations.assignment.webhook.signature-verification-enabled=true",
             "dos.integrations.jira.webhook.secret=prod-jira-secret-2026",
+            "dos.integrations.jira.token-encryption-key=cHJvZF9qaXJhX3Rva2VuX2tleV8zMl9ieXRlc18xMjM=",
             "dos.integrations.ado.webhook.secret=prod-ado-secret-2026",
             "spring.flyway.enabled=false",
             "dos.triage.worker.db-sweep-ms=3600000"

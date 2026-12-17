@@ -1921,13 +1921,14 @@ export const AdminConsole: React.FC = () => {
                     <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Department</th>
                     <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Roles</th>
                     <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Status</th>
+                    <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Jira</th>
                     <th scope="col" style={{ padding: '0.75rem 1rem', textAlign: 'left', whiteSpace: 'nowrap', fontWeight: 600 }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {members.length === 0 ? (
                     <tr>
-                      <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-1500)' }}>
+                      <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-1500)' }}>
                         No members match the current search.
                       </td>
                     </tr>
@@ -1963,6 +1964,20 @@ export const AdminConsole: React.FC = () => {
                             <span className="badge badge-success">Active</span>
                           ) : (
                             <span className="badge badge-warning">Inactive</span>
+                          )}
+                        </td>
+                        <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                          {member.jiraConnected ? (
+                            <div title={member.jiraEmail || 'Jira Connected'}>
+                              <span className="badge badge-success">Connected</span>
+                              {member.jiraEmail && (
+                                <div style={{ fontSize: 'var(--fs-750)', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                  {member.jiraEmail}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="badge badge-neutral">Not Linked</span>
                           )}
                         </td>
                         <td style={{ padding: '0.75rem 1rem', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>

@@ -12,6 +12,8 @@ import com.org.dos.support.auth.security.UserPrincipal;
 import com.org.dos.support.auth.service.AuthService;
 import com.org.dos.support.common.error.BusinessException;
 import com.org.dos.support.common.error.ErrorCode;
+import com.org.dos.support.integration.jira.model.UserJiraConnection;
+import com.org.dos.support.integration.jira.repository.UserJiraConnectionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -53,6 +55,9 @@ public class AdminUserService {
     private final AuthService authService;
     private final AuditService auditService;
 
+    @Autowired(required = false)
+    private UserJiraConnectionRepository userJiraConnectionRepository;
+
     @Autowired
     public AdminUserService(
             UserRepository userRepository,
@@ -72,9 +77,20 @@ public class AdminUserService {
                 ? keyword.trim().toLowerCase(Locale.ROOT)
                 : null;
 
-        return users.stream()
+        List<User> filtered = users.stream()
                 .filter(user -> matchesKeyword(user, normalizedKeyword))
-                .map(this::toResponse)
+                .toList();
+
+        Map<Long, UserJiraConnection> jiraByUserId = Map.of();
+        if (userJiraConnectionRepository != null && !filtered.isEmpty()) {
+            List<Long> userIds = filtered.stream().map(User::getId).toList();
+            jiraByUserId = userJiraConnectionRepository.findByUserIdIn(userIds).stream()
+                    .collect(Collectors.toMap(UserJiraConnection::getUserId, c -> c, (a, b) -> a));
+        }
+
+        final Map<Long, UserJiraConnection> finalJiraMap = jiraByUserId;
+        return filtered.stream()
+                .map(user -> toResponse(user, finalJiraMap.get(user.getId())))
                 .toList();
     }
 
@@ -294,6 +310,13 @@ public class AdminUserService {
     }
 
     private AdminMemberResponse toResponse(User user) {
+        UserJiraConnection conn = userJiraConnectionRepository != null && user.getId() != null
+                ? userJiraConnectionRepository.findByUserId(user.getId()).orElse(null)
+                : null;
+        return toResponse(user, conn);
+    }
+
+    private AdminMemberResponse toResponse(User user, UserJiraConnection jiraConn) {
         Set<String> sortedRoles = user.getRoles().stream()
                 .map(Role::name)
                 .sorted(Comparator.naturalOrder())
@@ -308,7 +331,9 @@ public class AdminUserService {
                 sortedRoles,
                 user.isActive(),
                 user.isLocked(),
-                user.getCreatedAt()
+                user.getCreatedAt(),
+                jiraConn != null,
+                jiraConn != null ? jiraConn.getJiraEmail() : null
         );
     }
 }

@@ -67,6 +67,16 @@ export const ResolverConsole: React.FC = () => {
   const [jiraSummary, setJiraSummary] = useState('');
   const [jiraExternalKey, setJiraExternalKey] = useState('');
 
+  // Per-User Jira Connection State
+  const [jiraConnection, setJiraConnection] = useState<import('../types').JiraConnectionStatus | null>(null);
+  const [jiraConnectionLoaded, setJiraConnectionLoaded] = useState(false);
+  const [isLinkJiraAccountOpen, setIsLinkJiraAccountOpen] = useState(false);
+  const [linkJiraSiteUrl, setLinkJiraSiteUrl] = useState('');
+  const [linkJiraEmail, setLinkJiraEmail] = useState('');
+  const [linkJiraToken, setLinkJiraToken] = useState('');
+  const [linkJiraLoading, setLinkJiraLoading] = useState(false);
+  const [linkJiraError, setLinkJiraError] = useState<string | null>(null);
+
   // Azure DevOps Modal State
   const [isAdoModalOpen, setIsAdoModalOpen] = useState(false);
   const [adoMode, setAdoMode] = useState<'CREATE' | 'LINK'>('CREATE');
@@ -82,6 +92,51 @@ export const ResolverConsole: React.FC = () => {
   useEffect(() => {
     selectedTicketIdRef.current = selectedTicket?.id ?? null;
   }, [selectedTicket]);
+
+  useEffect(() => {
+    if (typeof api.getMyJiraConnection !== 'function') {
+      return;
+    }
+    let active = true;
+    api.getMyJiraConnection()
+      .then((status) => {
+        if (active) {
+          setJiraConnection(status);
+          setJiraConnectionLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (active) setJiraConnectionLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleLinkJiraAccountSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLinkJiraError(null);
+    if (!linkJiraEmail.trim() || !linkJiraToken.trim()) {
+      setLinkJiraError('Jira email and API token are required.');
+      return;
+    }
+    setLinkJiraLoading(true);
+    try {
+      const updated = await api.connectMyJiraAccount({
+        jiraSiteUrl: linkJiraSiteUrl.trim() || undefined,
+        jiraEmail: linkJiraEmail.trim(),
+        apiToken: linkJiraToken.trim(),
+      });
+      setJiraConnection(updated);
+      setLinkJiraToken('');
+      setIsLinkJiraAccountOpen(false);
+      setNotification({ type: 'success', message: `Jira account linked (${updated.jiraEmail}).` });
+    } catch (err: any) {
+      setLinkJiraError(err?.message || 'Failed to verify Jira credentials');
+    } finally {
+      setLinkJiraLoading(false);
+    }
+  };
 
   const selectTicket = useCallback(async (ticket: TicketSummary) => {
     selectedTicketIdRef.current = ticket.id;
@@ -256,7 +311,12 @@ export const ResolverConsole: React.FC = () => {
       setJiraExternalKey('');
       if (selectedTicket) selectTicket(selectedTicket);
     } catch (err: any) {
-      setNotification({ type: 'error', message: err.message || 'Failed to link Jira issue' });
+      const msg = err?.message || 'Failed to link Jira issue';
+      if (msg.toLowerCase().includes('link your jira account') || err?.errorCode === 'JIRA_ACCOUNT_NOT_LINKED') {
+        setNotification({ type: 'error', message: 'Link your Jira account in your profile before creating or syncing Jira issues.' });
+      } else {
+        setNotification({ type: 'error', message: msg });
+      }
     } finally {
       setActionLoading(false);
     }
@@ -352,6 +412,27 @@ export const ResolverConsole: React.FC = () => {
       )}
 
       {/* Header bar */}
+      {jiraConnectionLoaded && !jiraConnection?.connected && (
+        <div
+          className="notice notice-warning"
+          role="status"
+          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-500)', marginBottom: 'var(--space-1000)' }}
+        >
+          <span>Link your Jira account to create or sync Jira issues.</span>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => {
+              setLinkJiraEmail(user?.email || '');
+              setLinkJiraError(null);
+              setIsLinkJiraAccountOpen(true);
+            }}
+          >
+            Link Jira Account
+          </button>
+        </div>
+      )}
+
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-1000)', marginBottom: 'var(--space-1500)' }}>
         <div>
           <h1 style={{ fontSize: 'var(--fs-1750)', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 'var(--space-750)', flexWrap: 'wrap' }}>
@@ -1220,6 +1301,67 @@ export const ResolverConsole: React.FC = () => {
             </div>
           </form>
         </div>
+      </ModalDialog>
+
+      {/* Link Personal Jira Account Modal */}
+      <ModalDialog
+        isOpen={isLinkJiraAccountOpen}
+        onClose={() => {
+          setIsLinkJiraAccountOpen(false);
+          setLinkJiraError(null);
+        }}
+        title="Link Jira Cloud Account"
+        maxWidth="460px"
+      >
+        <form onSubmit={handleLinkJiraAccountSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-800)' }}>
+          {linkJiraError && (
+            <div className="notice notice-error" role="alert">
+              <AlertTriangle size={16} aria-hidden="true" />
+              <span>{linkJiraError}</span>
+            </div>
+          )}
+          <div>
+            <label htmlFor="resolver-jira-site-url" className="form-label">Jira Site URL (optional)</label>
+            <input
+              id="resolver-jira-site-url"
+              type="url"
+              className="input"
+              placeholder="https://your-domain.atlassian.net"
+              value={linkJiraSiteUrl}
+              onChange={(e) => setLinkJiraSiteUrl(e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor="resolver-jira-email" className="form-label">Jira Email *</label>
+            <input
+              id="resolver-jira-email"
+              type="email"
+              className="input"
+              value={linkJiraEmail}
+              onChange={(e) => setLinkJiraEmail(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label htmlFor="resolver-jira-token" className="form-label">Jira API Token *</label>
+            <input
+              id="resolver-jira-token"
+              type="password"
+              className="input"
+              value={linkJiraToken}
+              onChange={(e) => setLinkJiraToken(e.target.value)}
+              required
+            />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-500)', flexWrap: 'wrap' }}>
+            <button type="button" onClick={() => setIsLinkJiraAccountOpen(false)} className="btn btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" disabled={linkJiraLoading} className="btn btn-primary">
+              {linkJiraLoading ? 'Verifying...' : 'Verify & Connect'}
+            </button>
+          </div>
+        </form>
       </ModalDialog>
     </div>
   );

@@ -93,6 +93,7 @@ dos:
       mock-enabled: ${JIRA_MOCK_ENABLED:true}
       username: ${JIRA_USERNAME:}
       auth-token: ${JIRA_AUTH_TOKEN:}
+      token-encryption-key: ${JIRA_TOKEN_ENCRYPTION_KEY:}
       webhook:
         secret: ${JIRA_WEBHOOK_SECRET:}
     ado:

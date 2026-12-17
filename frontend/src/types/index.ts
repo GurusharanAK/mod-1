@@ -301,6 +301,22 @@ export interface AdminMember {
   active: boolean;
   locked: boolean;
   createdAt: string;
+  jiraConnected?: boolean;
+  jiraEmail?: string | null;
+}
+
+export interface JiraConnectionStatus {
+  connected: boolean;
+  jiraSiteUrl?: string | null;
+  jiraEmail?: string | null;
+  jiraAccountId?: string | null;
+  connectedAt?: string | null;
+}
+
+export interface ConnectJiraRequest {
+  jiraSiteUrl?: string;
+  jiraEmail: string;
+  apiToken: string;
 }
 
 export interface CreateMemberRequest {

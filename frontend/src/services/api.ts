@@ -622,6 +622,20 @@ export class ApiService {
     await this.client.post(`/integrations/jira/${ticketId}/sync`);
   }
 
+  async getMyJiraConnection(): Promise<import('../types').JiraConnectionStatus> {
+    const res = await this.client.get<import('../types').JiraConnectionStatus>('/integrations/jira/connection/me');
+    return res.data;
+  }
+
+  async connectMyJiraAccount(payload: import('../types').ConnectJiraRequest): Promise<import('../types').JiraConnectionStatus> {
+    const res = await this.client.put<import('../types').JiraConnectionStatus>('/integrations/jira/connection/me', payload);
+    return res.data;
+  }
+
+  async disconnectMyJiraAccount(): Promise<void> {
+    await this.client.delete('/integrations/jira/connection/me');
+  }
+
   async createAdoWorkItem(ticketId: number, project: string, workItemType: string, title: string): Promise<any> {
     const res = await this.client.post(`/integrations/ado/${ticketId}/create`, { project, workItemType, title });
     return res.data;
